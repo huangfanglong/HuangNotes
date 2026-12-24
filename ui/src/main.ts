@@ -1,0 +1,23 @@
+import '@fontsource-variable/archivo/standard.css';
+import '@fontsource-variable/literata/standard.css';
+import '@fontsource-variable/literata/standard-italic.css';
+import '@fontsource-variable/source-serif-4/standard.css';
+import '@fontsource-variable/source-serif-4/standard-italic.css';
+import '@fontsource-variable/eb-garamond/wght.css';
+import '@fontsource-variable/eb-garamond/wght-italic.css';
+import '@fontsource-variable/vollkorn/wght.css';
+import '@fontsource-variable/vollkorn/wght-italic.css';
+import '@fontsource/gentium-book-plus/400.css';
+import '@fontsource/gentium-book-plus/400-italic.css';
+import '@fontsource/gentium-book-plus/700.css';
+import '@fontsource/gentium-book-plus/700-italic.css';
+import './styles/tokens.css';
+import './styles/accents.css';
+import './styles/cloth.css';
+import './styles/base.css';
+import './styles/manuscript.css';
+import './styles/editor.css';
+import { mount } from 'svelte';
+import App from './App.svelte';
+
+mount(App, { target: document.getElementById('app')! });

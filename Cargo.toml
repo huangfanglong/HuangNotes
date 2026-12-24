@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "desktop"]
+# Plain `cargo build` and `cargo test` skip the desktop shell, which needs the
+# compiled interface in ui/dist. Build it with `npm run desktop`.
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+huangnotes-doc = { path = "crates/doc" }
+huangnotes-remote = { path = "crates/remote" }
+huangnotes-bridges = { path = "crates/bridges" }
+huangnotes-core = { path = "crates/core" }
+huangnotes-app = { path = "crates/app" }
+huangnotes-server = { path = "crates/server" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+base64 = "0.23"
+blake3 = "1.8"
+bytes = "1"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+parking_lot = "0.13"
+rusqlite = { version = "0.44", features = ["bundled", "backup", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+similar = { version = "3", features = ["unicode"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zeroize = { version = "1", features = ["derive"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+zstd = "0.14"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Argon2, BLAKE3, zstd and SQLite are unusably slow without optimisation.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Not with panic = "abort": a file that trips up an import should end in a
+# message, not in the end of the app.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

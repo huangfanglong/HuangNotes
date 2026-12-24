@@ -1,0 +1,610 @@
+//! Keeps the library in sync in the background: one worker for each remote.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use huangnotes_bridges::{HttpRemote, MailConfig, MailRemote, SignIn, TelegramClient, TelegramConfig};
+use huangnotes_core::Library;
+use huangnotes_core::sync::{self, Outcome, Progress, RemoteInfo, SyncOptions, Vault};
+use huangnotes_remote::{FolderRemote, Limits, Remote};
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast};
+use tokio::time::{Instant, sleep_until, timeout};
+
+use crate::Event;
+use crate::error::{CallError, Result};
+use crate::secrets::Secrets;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Idle,
+    Syncing,
+    Offline,
+    /// Something only the user can put right.
+    Attention,
+    Paused,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    pub id: i64,
+    pub kind: String,
+    /// The account, address or folder.
+    pub name: String,
+    pub state: State,
+    pub message: Option<String>,
+    pub progress: Option<Progress>,
+    pub synced_at: Option<i64>,
+    pub waiting: u32,
+}
+
+struct Worker {
+    id: i64,
+    kind: String,
+    config: Mutex<Value>,
+    state: Mutex<(State, Option<String>, Option<Progress>)>,
+    remote: AsyncMutex<Option<Arc<dyn Remote>>>,
+    telegram: Mutex<Option<TelegramClient>>,
+    limits: Mutex<Option<Limits>>,
+    /// First and latest local change that hasn't been sent.
+    changed: Mutex<Option<(Instant, Instant)>>,
+    nudge: Notify,
+    /// Skip the remaining pause.
+    now: AtomicBool,
+    stopped: AtomicBool,
+    finished: Notify,
+}
+
+/// A place that was reached and checked but isn't connected yet.
+struct Draft {
+    kind: String,
+    config: Value,
+    secrets: Vec<(&'static str, String)>,
+    remote: Arc<dyn Remote>,
+    telegram: Option<TelegramClient>,
+}
+
+pub struct SyncManager {
+    lib: Library,
+    secrets: Arc<Secrets>,
+    events: broadcast::Sender<Event>,
+    workers: Mutex<BTreeMap<i64, Arc<Worker>>>,
+    draft: AsyncMutex<Option<Draft>>,
+    telegram: AsyncMutex<Option<(TelegramClient, i32, String)>>,
+    /// The window is in use. Without anyone looking, checks are rarer.
+    active: AtomicBool,
+    hub: Option<PathBuf>,
+}
+
+/// Writing pauses this long before changes go out, so that a paragraph travels
+/// once and not word by word.
+const QUIET: Duration = Duration::from_secs(8);
+/// Changes never wait longer than this, however busy the writing.
+const LONGEST: Duration = Duration::from_secs(120);
+
+impl SyncManager {
+    pub(crate) fn start(
+        lib: Library,
+        secrets: Arc<Secrets>,
+        events: broadcast::Sender<Event>,
+        hub: Option<PathBuf>,
+    ) -> Result<Arc<Self>> {
+        let manager = Arc::new(Self {
+            lib,
+            secrets,
+            events,
+            workers: Mutex::default(),
+            draft: AsyncMutex::default(),
+            telegram: AsyncMutex::default(),
+            active: AtomicBool::new(true),
+            hub,
+        });
+        for remote in manager.lib.remotes()? {
+            manager.spawn(remote, None, None);
+        }
+        manager.watch_changes();
+        Ok(manager)
+    }
+
+    fn spawn(self: &Arc<Self>, info: RemoteInfo, remote: Option<Arc<dyn Remote>>, telegram: Option<TelegramClient>) {
+        let state = if info.paused { State::Paused } else { State::Idle };
+        let worker = Arc::new(Worker {
+            id: info.id,
+            kind: info.kind,
+            config: Mutex::new(info.config),
+            state: Mutex::new((state, None, None)),
+            remote: AsyncMutex::new(remote),
+            telegram: Mutex::new(telegram),
+            limits: Mutex::new(None),
+            changed: Mutex::new(None),
+            nudge: Notify::new(),
+            now: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            finished: Notify::new(),
+        });
+        self.workers.lock().insert(info.id, worker.clone());
+        tokio::spawn(self.clone().run(worker));
+    }
+
+    fn watch_changes(self: &Arc<Self>) {
+        let mut changes = self.lib.subscribe();
+        let manager = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                match changes.recv().await {
+                    Ok(change) if change.synced => continue,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                    _ => {}
+                }
+                let Some(manager) = manager.upgrade() else { return };
+                let now = Instant::now();
+                for worker in manager.workers.lock().values() {
+                    let mut changed = worker.changed.lock();
+                    let first = changed.map_or(now, |(first, _)| first);
+                    // Only the first change has to wake the worker; later ones
+                    // are read when the pause runs out.
+                    if changed.replace((first, now)).is_none() {
+                        worker.nudge.notify_one();
+                    }
+                }
+            }
+        });
+    }
+
+    async fn run(self: Arc<Self>, worker: Arc<Worker>) {
+        let mut failures = 0u32;
+        while !worker.stopped.load(Ordering::Relaxed) {
+            if worker.state.lock().0 == State::Paused {
+                worker.finished.notify_waiters();
+                worker.nudge.notified().await;
+                continue;
+            }
+            worker.now.store(false, Ordering::Relaxed);
+            *worker.changed.lock() = None;
+            self.set_state(&worker, State::Syncing, None);
+            let result = self.sync_once(&worker).await;
+            if worker.stopped.load(Ordering::Relaxed) {
+                return;
+            }
+            let pause = match result {
+                Ok(outcome) => {
+                    failures = 0;
+                    self.set_state(&worker, State::Idle, None);
+                    if !outcome.conflicts.is_empty() || !outcome.recovered.is_empty() {
+                        let _ = self
+                            .events
+                            .send(Event::Merged { conflicts: outcome.conflicts, recovered: outcome.recovered });
+                    }
+                    None
+                }
+                Err(e) => {
+                    failures += 1;
+                    // Whatever broke, start from a fresh connection.
+                    *worker.remote.lock().await = None;
+                    let calm = matches!(e.code, "offline" | "wait");
+                    let state = if calm { State::Offline } else { State::Attention };
+                    tracing::info!("sync with {} stopped: {}", worker.kind, e.message);
+                    self.set_state(&worker, state, Some(e.message));
+                    Some(Duration::from_secs(if calm { 15 << failures.min(5) } else { 600 }))
+                }
+            };
+            worker.finished.notify_waiters();
+            self.wait(&worker, pause).await;
+        }
+    }
+
+    /// Waits until the next sync is due. After a failure changes don't shorten
+    /// the pause.
+    async fn wait(&self, worker: &Worker, pause: Option<Duration>) {
+        let start = Instant::now();
+        let limits = worker.limits.lock().unwrap_or(Limits { max_object: 0, push_interval: 30, poll_interval: 60 });
+        loop {
+            if worker.now.load(Ordering::Relaxed) || worker.stopped.load(Ordering::Relaxed) {
+                return;
+            }
+            let due = match pause {
+                Some(pause) => start + pause,
+                None => {
+                    let factor = if self.active.load(Ordering::Relaxed) { 1 } else { 5 };
+                    let poll = start + Duration::from_secs(limits.poll_interval * factor);
+                    match *worker.changed.lock() {
+                        Some((first, last)) => {
+                            let settled = (last + QUIET).min(first + LONGEST);
+                            poll.min(settled.max(start + Duration::from_secs(limits.push_interval)))
+                        }
+                        None => poll,
+                    }
+                }
+            };
+            if due <= Instant::now() {
+                return;
+            }
+            tokio::select! {
+                _ = sleep_until(due) => {}
+                _ = worker.nudge.notified() => {}
+            }
+            if worker.state.lock().0 == State::Paused {
+                return;
+            }
+        }
+    }
+
+    async fn sync_once(self: &Arc<Self>, worker: &Arc<Worker>) -> Result<Outcome> {
+        let vault = self.vault()?;
+        let remote = self.remote(worker).await?;
+        let fetch_up_to = match self.lib.local("fetchFiles")?.as_ref().and_then(Value::as_str) {
+            Some("opened") => 0,
+            Some("all") => u64::MAX,
+            _ => 64 << 20,
+        };
+        let report = |progress: Progress| {
+            worker.state.lock().2 = Some(progress);
+            self.announce();
+        };
+        let outcome = sync::sync(&self.lib, worker.id, &*remote, &vault, SyncOptions { fetch_up_to }, &report).await;
+        self.keep_session(worker)?;
+        Ok(outcome?)
+    }
+
+    /// Telegram hands out further keys as data centres are contacted.
+    fn keep_session(&self, worker: &Worker) -> Result<()> {
+        let session = worker.telegram.lock().as_ref().map(|client| BASE64.encode(client.session()));
+        match session {
+            Some(session) => self.secrets.set(&secret(worker.id, "session"), &session),
+            None => Ok(()),
+        }
+    }
+
+    fn vault(&self) -> Result<Vault> {
+        let id = self.lib.vault_id()?.ok_or_else(|| CallError::invalid("Sync isn't set up yet."))?;
+        self.secrets.get(&format!("vault:{id}")).and_then(|key| Vault::from_key_text(&id, &key)).ok_or_else(|| {
+            CallError {
+                code: "signed-out",
+                message: "The sync key is no longer on this device. Disconnect this place and connect it again.".into(),
+            }
+        })
+    }
+
+    async fn remote(&self, worker: &Worker) -> Result<Arc<dyn Remote>> {
+        let mut slot = worker.remote.lock().await;
+        if let Some(remote) = &*slot {
+            *worker.limits.lock() = Some(remote.limits());
+            return Ok(remote.clone());
+        }
+        let config = worker.config.lock().clone();
+        let text = |name: &str| config.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let saved = |name: &str| self.secrets.get(&secret(worker.id, name)).unwrap_or_default();
+        let remote: Arc<dyn Remote> = match worker.kind.as_str() {
+            "folder" => Arc::new(FolderRemote::new(text("path"))),
+            "hub" => Arc::new(FolderRemote::new(self.hub.clone().unwrap_or_default())),
+            "server" => Arc::new(HttpRemote::new(&text("url"), &saved("token"))?),
+            "mail" => {
+                let mut mail: MailConfig = serde_json::from_value(config.clone())?;
+                mail.password = saved("password");
+                let (remote, mail) = MailRemote::connect(mail).await?;
+                self.save_config(worker, &mail)?;
+                Arc::new(remote)
+            }
+            "telegram" => {
+                let api_id = config.get("apiId").and_then(Value::as_i64).unwrap_or_default() as i32;
+                let session = BASE64.decode(saved("session")).unwrap_or_default();
+                let config = TelegramConfig { api_id, api_hash: saved("hash") };
+                let client = TelegramClient::connect(config, Some(&session)).await?;
+                if client.account().await?.is_none() {
+                    return Err(CallError {
+                        code: "signed-out",
+                        message: "Telegram signed this device out. Disconnect Telegram and connect it again.".into(),
+                    });
+                }
+                let remote = client.remote().await?;
+                *worker.telegram.lock() = Some(client);
+                Arc::new(remote)
+            }
+            other => return Err(CallError::invalid(format!("This version can't sync with {other}."))),
+        };
+        *worker.limits.lock() = Some(remote.limits());
+        *slot = Some(remote.clone());
+        Ok(remote)
+    }
+
+    fn save_config(&self, worker: &Worker, mail: &MailConfig) -> Result<()> {
+        let mut config = serde_json::to_value(mail)?;
+        config["name"] = mail.user.clone().into();
+        if *worker.config.lock() != config {
+            self.lib.update_remote(worker.id, &config)?;
+            *worker.config.lock() = config;
+        }
+        Ok(())
+    }
+
+    fn set_state(&self, worker: &Worker, state: State, message: Option<String>) {
+        *worker.state.lock() = (state, message, None);
+        self.announce();
+    }
+
+    fn announce(&self) {
+        if let Ok(remotes) = self.status() {
+            let _ = self.events.send(Event::Sync { remotes });
+        }
+    }
+
+    pub fn status(&self) -> Result<Vec<SyncStatus>> {
+        let workers = self.workers.lock();
+        let mut out = Vec::new();
+        for info in self.lib.remotes()? {
+            let state = workers.get(&info.id).map(|w| w.state.lock().clone());
+            let (state, message, progress) = state.unwrap_or((State::Paused, None, None));
+            let name = info.config.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+            out.push(SyncStatus {
+                id: info.id,
+                kind: info.kind,
+                name,
+                state,
+                message,
+                progress,
+                synced_at: info.synced_at,
+                waiting: info.waiting,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn set_active(&self, active: bool) {
+        let before = self.active.swap(active, Ordering::Relaxed);
+        if active && !before {
+            // Someone came back, perhaps from another device.
+            self.sync_now();
+        }
+    }
+
+    pub fn sync_now(&self) {
+        for worker in self.workers.lock().values() {
+            worker.now.store(true, Ordering::Relaxed);
+            worker.nudge.notify_one();
+        }
+    }
+
+    pub fn pause(&self, id: i64, paused: bool) -> Result<()> {
+        self.lib.pause_remote(id, paused)?;
+        if let Some(worker) = self.workers.lock().get(&id) {
+            worker.state.lock().0 = if paused { State::Paused } else { State::Idle };
+            worker.nudge.notify_one();
+        }
+        self.announce();
+        Ok(())
+    }
+
+    /// Accepts whatever certificate the mail server shows next, after the user
+    /// was told that it changed.
+    pub async fn trust(&self, id: i64) -> Result<()> {
+        let worker =
+            self.workers.lock().get(&id).cloned().ok_or_else(|| CallError::invalid("This isn't connected."))?;
+        let mut config = worker.config.lock().clone();
+        config["certificate"] = Value::Null;
+        self.lib.update_remote(id, &config)?;
+        *worker.config.lock() = config;
+        *worker.remote.lock().await = None;
+        self.sync_now();
+        Ok(())
+    }
+
+    /// Disconnects. What is stored there stays, and so does the library here.
+    pub async fn remove(&self, id: i64) -> Result<()> {
+        let worker = self.workers.lock().remove(&id);
+        if let Some(worker) = worker {
+            worker.stopped.store(true, Ordering::Relaxed);
+            worker.nudge.notify_one();
+            let client = worker.telegram.lock().take();
+            if let Some(client) = client {
+                // Best effort: without a connection the user can still end the
+                // session in Telegram's own settings.
+                let _ = timeout(Duration::from_secs(10), client.sign_out()).await;
+            }
+        }
+        self.lib.forget_remote(id)?;
+        self.secrets.forget(&secret(id, ""))?;
+        self.announce();
+        Ok(())
+    }
+
+    /// Reaches a place and looks what is there, before anything is stored.
+    pub async fn prepare(&self, kind: &str, fields: &Value) -> Result<Value> {
+        let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        if self.lib.remotes()?.iter().any(|r| r.kind == kind && matches!(kind, "telegram" | "hub")) {
+            return Err(CallError::invalid("This is connected already."));
+        }
+        let draft = match kind {
+            "folder" => {
+                let path = PathBuf::from(text("path"));
+                if !path.is_dir() {
+                    return Err(CallError::invalid("That folder doesn't exist."));
+                }
+                Draft {
+                    kind: kind.into(),
+                    config: json!({ "path": path, "name": path }),
+                    secrets: Vec::new(),
+                    remote: Arc::new(FolderRemote::new(path)),
+                    telegram: None,
+                }
+            }
+            "hub" => {
+                let path = self.hub.clone().ok_or_else(|| CallError::invalid("This isn't a server."))?;
+                std::fs::create_dir_all(&path)?;
+                Draft {
+                    kind: kind.into(),
+                    config: json!({ "name": "This server" }),
+                    secrets: Vec::new(),
+                    remote: Arc::new(FolderRemote::new(path)),
+                    telegram: None,
+                }
+            }
+            "server" => {
+                let (url, token) = (text("url"), text("token"));
+                Draft {
+                    kind: kind.into(),
+                    config: json!({ "url": url, "name": url }),
+                    remote: Arc::new(HttpRemote::new(&url, &token)?),
+                    secrets: vec![("token", token)],
+                    telegram: None,
+                }
+            }
+            "mail" => {
+                let password = text("password");
+                let mut config: MailConfig = serde_json::from_value(fields.clone())?;
+                config.password = password.clone();
+                let (remote, config) = MailRemote::connect(config).await?;
+                let mut saved = serde_json::to_value(&config)?;
+                saved["name"] = config.user.clone().into();
+                Draft {
+                    kind: kind.into(),
+                    config: saved,
+                    secrets: vec![("password", password)],
+                    remote: Arc::new(remote),
+                    telegram: None,
+                }
+            }
+            "telegram" => {
+                let signing_in = self.telegram.lock().await;
+                let (client, api_id, hash) =
+                    signing_in.as_ref().ok_or_else(|| CallError::invalid("Sign in to Telegram first."))?;
+                let name = client.account().await?.ok_or_else(|| CallError::invalid("Sign in to Telegram first."))?;
+                let remote = Arc::new(client.remote().await?);
+                Draft {
+                    kind: kind.into(),
+                    config: json!({ "apiId": api_id, "name": name }),
+                    // Taken after the channel was found, which it then remembers.
+                    secrets: vec![("hash", hash.clone()), ("session", BASE64.encode(client.session()))],
+                    remote,
+                    telegram: Some(client.clone()),
+                }
+            }
+            _ => return Err(CallError::invalid("This version can't sync with that.")),
+        };
+        let there = sync::libraries(&*draft.remote).await?;
+        *self.draft.lock().await = Some(draft);
+        Ok(json!({
+            // When a library was first stored there, oldest first.
+            "libraries": there.iter().map(|l| l.created_at).collect::<Vec<_>>(),
+            // This library already has a passphrase from another place.
+            "known": self.lib.vault_id()?.is_some(),
+        }))
+    }
+
+    /// Connects the prepared place.
+    pub async fn connect(self: &Arc<Self>, passphrase: &str, new: bool) -> Result<()> {
+        let mut slot = self.draft.lock().await;
+        let draft = slot.as_ref().ok_or_else(|| CallError::invalid("Choose a place to sync with first."))?;
+        let (id, vault) = sync::attach(&self.lib, &*draft.remote, &draft.kind, &draft.config, passphrase, new).await?;
+        self.secrets.set(&format!("vault:{}", vault.id()), &vault.key_text())?;
+        for (name, value) in &draft.secrets {
+            self.secrets.set(&secret(id, name), value)?;
+        }
+        let info = self.lib.remotes()?.into_iter().find(|r| r.id == id);
+        if let (Some(info), Some(draft)) = (info, slot.take()) {
+            self.spawn(info, Some(draft.remote), draft.telegram);
+        }
+        *self.telegram.lock().await = None;
+        self.announce();
+        Ok(())
+    }
+
+    pub async fn change_passphrase(&self, old: &str, new: &str) -> Result<()> {
+        let workers: Vec<Arc<Worker>> = self.workers.lock().values().cloned().collect();
+        let mut remotes = Vec::new();
+        for worker in &workers {
+            remotes.push(self.remote(worker).await?);
+        }
+        let remotes: Vec<&dyn Remote> = remotes.iter().map(|r| &**r).collect();
+        Ok(sync::change_passphrase(&self.lib, &remotes, old, new).await?)
+    }
+
+    /// Fetches a file that a note is about to show.
+    pub async fn fetch(&self, hash: &str) {
+        let workers: Vec<Arc<Worker>> = self.workers.lock().values().cloned().collect();
+        for worker in workers {
+            let (Ok(vault), Ok(remote)) = (self.vault(), self.remote(&worker).await) else { continue };
+            match sync::fetch_file(&self.lib, worker.id, &*remote, &vault, hash).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => tracing::info!("fetching a file from {}: {e}", worker.kind),
+            }
+        }
+    }
+
+    pub async fn flush(&self, limit: Duration) {
+        let workers: Vec<Arc<Worker>> = self.workers.lock().values().cloned().collect();
+        let waiting =
+            |id: i64| self.lib.remotes().is_ok_and(|all| all.iter().any(|r| r.id == id && r.waiting > 0 && !r.paused));
+        let deadline = Instant::now() + limit;
+        for worker in workers {
+            // A sync that is under way may have started before the last words
+            // were written, so one that ends is not always enough.
+            while waiting(worker.id) && worker.state.lock().0 != State::Attention {
+                let finished = worker.finished.notified();
+                worker.now.store(true, Ordering::Relaxed);
+                worker.nudge.notify_one();
+                let ended = tokio::time::timeout_at(deadline, finished).await.is_ok();
+                if !ended || worker.state.lock().0 == State::Offline {
+                    break;
+                }
+            }
+        }
+    }
+
+    // Signing in to Telegram, step by step. The interface asks for each piece
+    // when it is needed; nothing typed here is kept except the session.
+
+    pub async fn telegram_start(&self, api_id: i32, api_hash: &str) -> Result<()> {
+        let hash = api_hash.trim().to_owned();
+        let config = TelegramConfig { api_id, api_hash: hash.clone() };
+        let client = TelegramClient::connect(config, None).await?;
+        *self.telegram.lock().await = Some((client, api_id, hash));
+        Ok(())
+    }
+
+    async fn signing_in(&self) -> Result<TelegramClient> {
+        let slot = self.telegram.lock().await;
+        slot.as_ref().map(|(client, _, _)| client.clone()).ok_or_else(|| CallError::invalid("Start signing in again."))
+    }
+
+    pub async fn telegram_phone(&self, phone: &str) -> Result<()> {
+        Ok(self.signing_in().await?.request_code(phone.trim()).await?)
+    }
+
+    pub async fn telegram_code(&self, code: &str) -> Result<Value> {
+        Ok(signed(self.signing_in().await?.submit_code(code.trim()).await?))
+    }
+
+    pub async fn telegram_password(&self, password: &str) -> Result<Value> {
+        Ok(signed(self.signing_in().await?.submit_password(password).await?))
+    }
+
+    pub async fn telegram_qr(&self) -> Result<Value> {
+        let (url, expires) = self.signing_in().await?.qr_url().await?;
+        Ok(json!({ "url": url, "expires": expires }))
+    }
+
+    pub async fn telegram_qr_poll(&self) -> Result<Value> {
+        Ok(self.signing_in().await?.qr_poll().await?.map_or(Value::Null, signed))
+    }
+}
+
+fn signed(result: SignIn) -> Value {
+    match result {
+        SignIn::Done { name } => json!({ "name": name }),
+        SignIn::Password { hint } => json!({ "password": true, "hint": hint }),
+    }
+}
+
+fn secret(id: i64, name: &str) -> String {
+    format!("remote:{id}:{name}")
+}

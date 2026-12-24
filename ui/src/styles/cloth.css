@@ -1,0 +1,80 @@
+/*
+ * Book cloths, for covers without a picture.
+ *
+ *   --cloth       the cover
+ *   --cloth-ink   what is printed on it
+ *   --cloth-mark  the same colour as a line or a dot on the page
+ */
+[data-cloth='pine'] {
+  --cloth: oklch(0.405 0.038 168);
+  --cloth-ink: oklch(0.93 0.012 160);
+  --cloth-mark: oklch(0.52 0.05 168);
+}
+[data-cloth='ink'] {
+  --cloth: oklch(0.375 0.045 262);
+  --cloth-ink: oklch(0.93 0.01 262);
+  --cloth-mark: oklch(0.51 0.06 262);
+}
+[data-cloth='oxblood'] {
+  --cloth: oklch(0.395 0.062 20);
+  --cloth-ink: oklch(0.93 0.012 30);
+  --cloth-mark: oklch(0.52 0.08 22);
+}
+[data-cloth='mulberry'] {
+  --cloth: oklch(0.4 0.045 345);
+  --cloth-ink: oklch(0.935 0.01 345);
+  --cloth-mark: oklch(0.52 0.06 345);
+}
+[data-cloth='umber'] {
+  --cloth: oklch(0.415 0.03 52);
+  --cloth-ink: oklch(0.93 0.012 65);
+  --cloth-mark: oklch(0.52 0.045 52);
+}
+[data-cloth='slate'] {
+  --cloth: oklch(0.455 0.02 235);
+  --cloth-ink: oklch(0.95 0.006 235);
+  --cloth-mark: oklch(0.52 0.03 235);
+}
+[data-cloth='sage'] {
+  --cloth: oklch(0.71 0.028 150);
+  --cloth-ink: oklch(0.27 0.02 155);
+  --cloth-mark: oklch(0.55 0.04 150);
+}
+[data-cloth='clay'] {
+  --cloth: oklch(0.715 0.036 32);
+  --cloth-ink: oklch(0.275 0.024 28);
+  --cloth-mark: oklch(0.55 0.055 32);
+}
+[data-cloth='linen'] {
+  --cloth: oklch(0.825 0.009 70);
+  --cloth-ink: oklch(0.285 0.01 60);
+  --cloth-mark: oklch(0.55 0.014 70);
+}
+
+[data-theme='dark'] [data-cloth='pine'] {
+  --cloth-mark: oklch(0.71 0.05 168);
+}
+[data-theme='dark'] [data-cloth='ink'] {
+  --cloth-mark: oklch(0.71 0.06 262);
+}
+[data-theme='dark'] [data-cloth='oxblood'] {
+  --cloth-mark: oklch(0.7 0.075 22);
+}
+[data-theme='dark'] [data-cloth='mulberry'] {
+  --cloth-mark: oklch(0.71 0.06 345);
+}
+[data-theme='dark'] [data-cloth='umber'] {
+  --cloth-mark: oklch(0.7 0.045 52);
+}
+[data-theme='dark'] [data-cloth='slate'] {
+  --cloth-mark: oklch(0.71 0.03 235);
+}
+[data-theme='dark'] [data-cloth='sage'] {
+  --cloth-mark: oklch(0.77 0.035 150);
+}
+[data-theme='dark'] [data-cloth='clay'] {
+  --cloth-mark: oklch(0.76 0.045 32);
+}
+[data-theme='dark'] [data-cloth='linen'] {
+  --cloth-mark: oklch(0.8 0.012 70);
+}

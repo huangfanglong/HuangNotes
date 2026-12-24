@@ -1,1 +1,122 @@
 # HuangNotes
+
+A writing program for novels, with room beside each book for people, places,
+research and clippings. It runs as a desktop app and, if you want, on your own
+server. Devices sync through your own Telegram account, Proton Mail, a
+HuangNotes server or a shared folder. Everything is encrypted before it leaves
+a device.
+
+## Run it
+
+You need [Rust](https://rustup.rs) 1.94 or newer, [Node](https://nodejs.org) 22
+or newer, and the [system packages Tauri asks for](https://v2.tauri.app/start/prerequisites/)
+(on Windows: Visual Studio Build Tools and WebView2, which Windows 11 has).
+
+```
+npm install
+npm run desktop          # start the app from source
+npm run desktop:build    # make an installer in target/release/bundle
+```
+
+## Write
+
+- A book is a note whose children, in the order of the tree, are its chapters.
+  Chapters can hold scenes, and parts can hold chapters.
+- Notes marked "Keep out of the manuscript" (people, places, research) stay in
+  the book's tree but out of its word count and its exports.
+- In a text, `/` inserts a scene break, picture, video, table, footnote, sheet,
+  mind map or sketch. `@` links another note. Markdown works while typing and
+  pasting. Settings, Shortcuts lists the rest.
+- The strip above the page is the whole manuscript: a piece for each chapter, as
+  long as the chapter, darker the more finished it is.
+- A version is kept every ten minutes of writing, before every large cut and
+  whenever you press Ctrl+S. The side panel's History compares and restores.
+- Export makes EPUB, Word (as a book or in submission format), HTML, Markdown
+  and plain text. For PDF, print from the reading view. A spreadsheet becomes
+  CSV, a mind map SVG.
+- Import reads Word, EPUB, Markdown, HTML and plain text, and folders of them.
+
+## Sync
+
+The first device chooses a passphrase. Every other device signs in to the same
+place and enters it once. Nobody can recover the passphrase.
+
+**Telegram.** Telegram wants every program to identify itself, so create an app
+at [my.telegram.org](https://my.telegram.org) under API development tools and
+enter its `api_id` and `api_hash` in Settings, Sync. HuangNotes then makes a
+private channel in your account and stores the library there. Files of any size
+work; they travel in parts. Telegram says that it
+[observes all accounts](https://core.telegram.org/api/obtaining_api_id) that
+sign in through unofficial programs. If it closed yours, your notes would still
+be on your devices, but don't make Telegram your only backup.
+
+**Proton Mail.** Other programs reach Proton Mail only through
+[Proton Mail Bridge](https://proton.me/mail/bridge), which needs a paid plan and
+has to run on each computer that syncs. Enter the IMAP user name and password
+that Bridge shows. The library is stored as messages in a folder called
+HuangNotes and counts towards your Proton storage. Any other IMAP mailbox works
+too.
+
+**Without a paid Proton plan**, choose Folder and point it at a folder that
+Proton Drive's own app keeps in sync. Syncthing, a network share or a USB stick
+work the same way.
+
+**Your own server.** See below. It stores encrypted objects and can't read them
+unless you also open the library on the server itself.
+
+If two devices change different paragraphs of a note while apart, both changes
+stay. If they change the same words, the later version stays in the text and the
+other one goes to the note's history.
+
+## Server
+
+```
+npm run build
+cargo build --release -p huangnotes-server
+target/release/huangnotes-server password --data /srv/huangnotes
+target/release/huangnotes-server --data /srv/huangnotes --listen 127.0.0.1:8470
+```
+
+Open it in a browser to write there. For each desktop app that should sync
+through it, make a token under Settings, Devices, and enter the server's address
+and the token in the app. Put a reverse proxy with HTTPS in front before opening
+it to a network; the desktop app refuses plain HTTP to public addresses.
+
+## Web clipper
+
+```
+npm run clipper
+```
+
+Then add the extension from `clipper/dist`: in Chrome, Edge or Brave open
+`chrome://extensions`, turn on developer mode and load `clipper/dist/chrome`; in
+Firefox open `about:debugging` and load `clipper/dist/firefox/manifest.json`,
+which Firefox forgets when it closes. Turn the clipper on in the app under
+Settings, Web clipper, and copy its code into the extension.
+[clipper/README.md](clipper/README.md) has the details.
+
+## Where things are
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Library | `%LOCALAPPDATA%\com.huangfanglong.huangnotes` | `~/Library/Application Support/com.huangfanglong.huangnotes` | `~/.local/share/com.huangfanglong.huangnotes` |
+
+`library/library.db` holds all notes, `library/files` pictures and videos,
+`library/backups` a daily copy of the notes. Set `HUANGNOTES_DATA` to keep all of
+it somewhere else.
+
+What is encrypted: everything sent to a sync place, always; and on this device
+the notes you protect, with their titles, history and pictures. Other notes are
+readable to anyone who can read the library folder.
+
+## Develop
+
+```
+npm run dev              # interface in a browser, needs a server on port 8470
+npm run check            # types
+npm test                 # interface and clipper tests
+cargo test               # core, converters, bridges, server
+```
+
+[docs/architecture.md](docs/architecture.md) explains how the parts fit together,
+[DESIGN.md](DESIGN.md) how it looks and why.

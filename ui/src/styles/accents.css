@@ -1,0 +1,89 @@
+/*
+ * The one colour of the interface, to be chosen in the settings.
+ *
+ *   --h        hue of the greys in tokens.css
+ *   --accent   links, focus, carets and marks on the page
+ *   --tint     selections and quiet fills
+ *   --solid    the main button; --solid-ink its text
+ */
+[data-accent='pine'] {
+  --h: 168;
+  --accent: oklch(0.42 0.058 170);
+  --tint: oklch(0.91 0.0145 168);
+  --solid: oklch(0.415 0.052 170);
+  --solid-over: oklch(0.37 0.05 170);
+  --solid-ink: oklch(0.975 0.006 168);
+}
+[data-accent='ink'] {
+  --h: 262;
+  --accent: oklch(0.41 0.068 264);
+  --tint: oklch(0.91 0.014 262);
+  --solid: oklch(0.4 0.06 264);
+  --solid-over: oklch(0.355 0.058 264);
+  --solid-ink: oklch(0.975 0.005 262);
+}
+[data-accent='mulberry'] {
+  --h: 345;
+  --accent: oklch(0.42 0.082 350);
+  --tint: oklch(0.912 0.014 348);
+  --solid: oklch(0.41 0.072 350);
+  --solid-over: oklch(0.365 0.07 350);
+  --solid-ink: oklch(0.975 0.005 345);
+}
+[data-accent='slate'] {
+  --h: 222;
+  --accent: oklch(0.425 0.046 225);
+  --tint: oklch(0.91 0.0125 222);
+  --solid: oklch(0.415 0.042 225);
+  --solid-over: oklch(0.37 0.04 225);
+  --solid-ink: oklch(0.975 0.005 222);
+}
+[data-accent='graphite'] {
+  --h: 260;
+  --accent: oklch(0.36 0.014 260);
+  --tint: oklch(0.905 0.007 260);
+  --solid: oklch(0.36 0.014 260);
+  --solid-over: oklch(0.31 0.014 260);
+  --solid-ink: oklch(0.975 0.003 260);
+}
+
+[data-theme='dark'][data-accent='pine'],
+[data-theme='dark'] [data-accent='pine'] {
+  --accent: oklch(0.79 0.052 170);
+  --tint: oklch(0.318 0.018 170);
+  --solid: oklch(0.445 0.048 170);
+  --solid-over: oklch(0.49 0.05 170);
+  --solid-ink: oklch(0.965 0.008 168);
+}
+[data-theme='dark'][data-accent='ink'],
+[data-theme='dark'] [data-accent='ink'] {
+  --accent: oklch(0.78 0.056 264);
+  --tint: oklch(0.32 0.022 264);
+  --solid: oklch(0.445 0.058 264);
+  --solid-over: oklch(0.49 0.06 264);
+  --solid-ink: oklch(0.965 0.007 262);
+}
+[data-theme='dark'][data-accent='mulberry'],
+[data-theme='dark'] [data-accent='mulberry'] {
+  --accent: oklch(0.79 0.064 350);
+  --tint: oklch(0.32 0.022 350);
+  --solid: oklch(0.445 0.066 350);
+  --solid-over: oklch(0.49 0.068 350);
+  --solid-ink: oklch(0.965 0.007 345);
+}
+[data-theme='dark'][data-accent='slate'],
+[data-theme='dark'] [data-accent='slate'] {
+  --accent: oklch(0.785 0.04 225);
+  --tint: oklch(0.32 0.02 225);
+  --solid: oklch(0.445 0.038 225);
+  --solid-over: oklch(0.49 0.04 225);
+  --solid-ink: oklch(0.965 0.006 222);
+}
+[data-theme='dark'][data-accent='graphite'],
+[data-theme='dark'] [data-accent='graphite'] {
+  --accent: oklch(0.82 0.008 260);
+  --tint: oklch(0.33 0.01 260);
+  --solid: oklch(0.45 0.012 260);
+  --solid-over: oklch(0.495 0.012 260);
+  --solid-ink: oklch(0.965 0.003 260);
+}

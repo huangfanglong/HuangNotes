@@ -1,0 +1,266 @@
+/*
+ * How text is set, in the editor, the reading view, previews and history. The
+ * editor marks figures with data attributes, the core's HTML with classes.
+ */
+.manuscript {
+  --gutter: max(28px, (100cqw - var(--column)) / 2);
+  --column: calc(var(--measure, 66) * 0.468em);
+
+  font-family: var(--face, 'Literata Variable'), var(--cjk-serif), serif;
+  font-size: var(--text-size, 19px);
+  line-height: var(--leading, 1.7);
+  letter-spacing: 0;
+  color: var(--ink);
+  font-variant-ligatures: common-ligatures;
+  font-feature-settings: 'onum' 0;
+  overflow-wrap: break-word;
+  hanging-punctuation: first allow-end last;
+}
+
+[data-theme='dark'] .manuscript {
+  letter-spacing: 0.004em;
+}
+
+.manuscript :is(p, h1, h2, h3, h4, blockquote, pre, ul, ol, table, hr, figure) {
+  margin: 0;
+}
+
+.manuscript p {
+  text-wrap: pretty;
+}
+
+.manuscript[data-paragraphs='indent'] p + p {
+  text-indent: 1.55em;
+}
+.manuscript[data-paragraphs='space'] p + p {
+  margin-top: 0.85em;
+}
+.manuscript[data-justify='true'] p {
+  text-align: justify;
+  hyphens: auto;
+}
+.manuscript :is([style*='text-align: center'], [style*='text-align: right']) {
+  text-indent: 0 !important;
+}
+
+.manuscript :is(h1, h2, h3, h4) {
+  margin: 1.9em 0 0.6em;
+  font-weight: 640;
+  line-height: 1.22;
+  letter-spacing: -0.008em;
+}
+.manuscript > :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+.manuscript h1 {
+  font-size: 1.62em;
+}
+.manuscript h2 {
+  font-size: 1.32em;
+}
+.manuscript h3 {
+  font-size: 1.12em;
+}
+.manuscript h4 {
+  font-size: 1em;
+}
+
+.manuscript :is(hr.scene, p.scene-break) {
+  height: auto;
+  margin: 1.5em 0;
+  border: 0;
+  overflow: visible;
+  text-align: center;
+  color: var(--ink-2);
+}
+.manuscript p.scene-break,
+.manuscript p.scene-break + p {
+  text-indent: 0;
+}
+.manuscript hr.scene::before {
+  content: var(--scene-break, '* * *');
+  white-space: pre;
+}
+
+.manuscript blockquote {
+  margin: 1.1em 0;
+  padding-inline: 2em;
+  font-size: 0.96em;
+}
+
+.manuscript :is(ul, ol) {
+  margin: 0.8em 0;
+  padding-left: 1.5em;
+  list-style: revert;
+}
+.manuscript li :is(p, ul, ol) {
+  margin: 0;
+  text-indent: 0 !important;
+}
+.manuscript ul:is([data-type='taskList'], .tasks) {
+  padding-left: 0.1em;
+  list-style: none;
+}
+.manuscript ul[data-type='taskList'] > li {
+  display: flex;
+  gap: 0.55em;
+}
+.manuscript ul[data-type='taskList'] > li > div {
+  flex: 1;
+  min-width: 0;
+}
+.manuscript ul[data-type='taskList'] input {
+  width: 0.85em;
+  height: 0.85em;
+  margin: 0.43em 0 0;
+  accent-color: var(--accent);
+}
+.manuscript li[data-checked='true'] > div {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.manuscript :is(code, pre) {
+  font-family: var(--mono);
+  font-size: 0.82em;
+}
+.manuscript :not(pre) > code {
+  padding: 0.12em 0.34em;
+  border-radius: var(--r-1);
+  background: var(--well);
+}
+.manuscript pre {
+  margin: 1.1em 0;
+  padding: 14px 16px;
+  border-radius: var(--r-2);
+  background: var(--panel);
+  line-height: 1.55;
+  overflow-x: auto;
+  tab-size: 2;
+}
+
+.manuscript a {
+  color: inherit;
+  text-decoration-color: var(--accent);
+}
+.manuscript a[href^='note:'] {
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1.5px;
+}
+
+.manuscript mark {
+  padding: 0.05em 0;
+  /* Texts from the core carry the fixed colour of an export. */
+  background: var(--mark, var(--mark-1)) !important;
+  color: inherit;
+}
+.manuscript mark[data-color='2'] {
+  --mark: var(--mark-2);
+}
+.manuscript mark[data-color='3'] {
+  --mark: var(--mark-3);
+}
+.manuscript mark[data-color='4'] {
+  --mark: var(--mark-4);
+}
+
+.manuscript rt {
+  font-size: 0.5em;
+  letter-spacing: 0;
+  user-select: none;
+}
+
+.manuscript :is(sub, sup) {
+  line-height: 0;
+}
+
+.manuscript table {
+  width: 100%;
+  margin: 1.2em 0;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 0.8em;
+  line-height: 1.45;
+  text-indent: 0;
+}
+.manuscript :is(td, th) {
+  position: relative;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.manuscript th {
+  background: var(--panel);
+  font-weight: 620;
+}
+.manuscript :is(td, th) p {
+  margin: 0 !important;
+  text-indent: 0 !important;
+}
+
+/* Pictures. `wide` reaches a little past the column, `full` to both edges. */
+.manuscript figure {
+  margin: 1.5em 0;
+  text-indent: 0;
+}
+.manuscript figure .media,
+.manuscript figure > :is(img, video) {
+  display: block;
+  line-height: 0;
+}
+.manuscript figure :is(img, video) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 88vh;
+  margin-inline: auto;
+  object-fit: contain;
+}
+.manuscript figure:is([data-size='small'], .figure-small) {
+  width: 58%;
+  margin-inline: auto;
+}
+.manuscript figure:is([data-size='wide'], .figure-wide) {
+  margin-inline: calc(-1 * min(var(--gutter) - 24px, 9em));
+}
+.manuscript figure:is([data-size='full'], .figure-full) {
+  margin-inline: calc(-1 * var(--gutter));
+}
+.manuscript figure:is([data-size='wide'], [data-size='full'], .figure-wide, .figure-full) :is(img, video) {
+  width: 100%;
+}
+.manuscript figure:is([data-float='left'], .figure-left) {
+  float: left;
+  width: 44%;
+  margin: 0.35em 1.5em 0.7em 0;
+}
+.manuscript figure:is([data-float='right'], .figure-right) {
+  float: right;
+  width: 44%;
+  margin: 0.35em 0 0.7em 1.5em;
+}
+.manuscript :is(h1, h2, hr) {
+  clear: both;
+}
+.manuscript figure audio {
+  width: 100%;
+  height: 40px;
+}
+.manuscript figcaption {
+  max-width: var(--column);
+  margin: 0.65em auto 0;
+  font-size: 0.8em;
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .manuscript figure:is([data-float], .figure-left, .figure-right) {
+    float: none;
+    width: auto;
+    margin: 1.4em 0;
+  }
+}

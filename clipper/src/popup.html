@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Save to HuangNotes</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body class="popup">
+    <main>
+      <form id="clip">
+        <fieldset id="wish">
+          <div role="radiogroup" aria-labelledby="what">
+            <span class="name" id="what">What to save</span>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="what" value="article" checked />Article<span class="size"></span></label>
+              <label class="choice"><input type="radio" name="what" value="page" />Whole page<span class="size"></span></label>
+              <label class="choice" hidden><input type="radio" name="what" value="selection" />Selection<span class="size"></span></label>
+              <label class="choice"><input type="radio" name="what" value="link" />Link only<span class="size"></span></label>
+            </div>
+          </div>
+          <label class="field">
+            <span class="name">Title</span>
+            <input name="title" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span class="name">Tags, separated by commas</span>
+            <input name="tags" autocomplete="off" spellcheck="false" />
+          </label>
+        </fieldset>
+      </form>
+      <p id="notice" hidden></p>
+      <p class="state" id="state" role="status"></p>
+      <div class="row">
+        <button type="button" class="quiet" id="settings">Settings</button>
+        <button class="solid" id="save" form="clip" disabled>Save</button>
+      </div>
+    </main>
+  </body>
+</html>

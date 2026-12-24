@@ -1,0 +1,393 @@
+/*
+ * The look of HuangNotes. The colours and sizes are those of ui/src/styles, and
+ * test/style.test.js compares them.
+ */
+:root {
+  color-scheme: light dark;
+
+  --page: oklch(0.966 0.0024 168);
+  --panel: oklch(0.942 0.0036 168);
+  --well: oklch(0.914 0.005 168);
+  --line: oklch(0.876 0.006 168);
+  --line-strong: oklch(0.77 0.009 168);
+  --ink: oklch(0.265 0.009 168);
+  --ink-2: oklch(0.41 0.01 168);
+  --ink-3: oklch(0.483 0.01 168);
+  --good: oklch(0.45 0.07 155);
+  --bad: oklch(0.47 0.12 25);
+  --good-tint: oklch(0.925 0.025 155);
+  --bad-tint: oklch(0.93 0.02 25);
+
+  --accent: oklch(0.42 0.058 170);
+  --tint: oklch(0.91 0.0145 168);
+
+  --solid: oklch(0.415 0.052 170);
+  --solid-over: oklch(0.37 0.05 170);
+  --solid-ink: oklch(0.975 0.006 168);
+
+  --sans: 'Segoe UI', system-ui, 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --mono: 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --t-2: 0.8125rem;
+  --t-3: 0.875rem;
+  --t-5: 1.1875rem;
+  --t-6: 1.5rem;
+  --r-2: 4px;
+  --quick: 140ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: oklch(0.226 0.004 168);
+    --panel: oklch(0.252 0.005 168);
+    --well: oklch(0.284 0.006 168);
+    --line: oklch(0.316 0.006 168);
+    --line-strong: oklch(0.435 0.009 168);
+    --ink: oklch(0.872 0.005 168);
+    --ink-2: oklch(0.745 0.006 168);
+    --ink-3: oklch(0.662 0.008 168);
+    --good: oklch(0.77 0.075 155);
+    --bad: oklch(0.74 0.105 25);
+    --good-tint: oklch(0.305 0.03 155);
+    --bad-tint: oklch(0.305 0.038 25);
+
+    --accent: oklch(0.79 0.052 170);
+    --tint: oklch(0.318 0.018 170);
+    --solid: oklch(0.445 0.048 170);
+    --solid-over: oklch(0.49 0.05 170);
+    --solid-ink: oklch(0.965 0.008 168);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --quick: 1ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 var(--t-3) / 1.45 var(--sans);
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+}
+
+h1,
+h2,
+p,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+h1,
+h2 {
+  font-weight: 640;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 26%, var(--page));
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Buttons */
+
+button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  background: var(--page);
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: default;
+  transition: background var(--quick);
+}
+
+button:hover {
+  background: var(--panel);
+}
+
+button:active {
+  background: var(--well);
+}
+
+button.solid {
+  border-color: transparent;
+  background: var(--solid);
+  color: var(--solid-ink);
+}
+
+button.solid:hover,
+button.solid:active {
+  background: var(--solid-over);
+}
+
+/* Beside the main button: its text lines up with the fields above. */
+button.quiet {
+  margin-left: -10px;
+  padding: 0 10px;
+  border-color: transparent;
+  color: var(--ink-2);
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+[aria-busy='true'] button.solid {
+  cursor: progress;
+}
+
+/* Fields */
+
+.name {
+  display: block;
+  margin-bottom: 5px;
+  padding: 0;
+  font-size: var(--t-2);
+  font-weight: 560;
+}
+
+.field input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  background: var(--page);
+}
+
+.field input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+
+.field input:disabled {
+  color: var(--ink-2);
+}
+
+.field input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.help {
+  margin-top: 5px;
+  font-size: var(--t-2);
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+/* One of several */
+
+.choices {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 0 10px;
+  transition: background var(--quick);
+}
+
+.choice:not([hidden]) ~ .choice {
+  border-top: 1px solid var(--line);
+}
+
+.choice:first-child {
+  border-radius: 3px 3px 0 0;
+}
+
+.choice:last-child {
+  border-radius: 0 0 3px 3px;
+}
+
+.choice input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.choice input:focus-visible {
+  outline: none;
+}
+
+.choice .size {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: auto;
+  text-overflow: ellipsis;
+  font-size: var(--t-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.choice:hover {
+  background: var(--panel);
+}
+
+/* Not while the whole form waits. */
+.choice:has([disabled]) {
+  background: none;
+  color: var(--ink-3);
+}
+
+.choice:has(:checked) {
+  background: var(--tint);
+}
+
+.choice:has(:checked) .size {
+  color: var(--ink-2);
+}
+
+.choice:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* What happens */
+
+.state {
+  font-size: var(--t-2);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.state:empty {
+  display: none;
+}
+
+.state[data-kind='good'],
+.state[data-kind='bad'] {
+  padding: 8px 10px;
+  border-radius: var(--r-2);
+}
+
+.state[data-kind='good'] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.state[data-kind='bad'] {
+  background: var(--bad-tint);
+  color: var(--bad);
+}
+
+/* The popup */
+
+.popup {
+  width: 340px;
+}
+
+.popup main,
+.popup form,
+.popup fieldset {
+  display: grid;
+  gap: 14px;
+}
+
+.popup main {
+  padding: 14px 16px;
+}
+
+.popup .row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.popup .solid {
+  min-width: 96px;
+}
+
+/* The settings */
+
+.settings main {
+  display: grid;
+  gap: 36px;
+  max-width: 592px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.settings header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings h1 {
+  font-size: var(--t-6);
+}
+
+.settings h2 {
+  margin-bottom: 8px;
+  font-size: var(--t-5);
+}
+
+.settings form {
+  display: grid;
+  gap: 20px;
+}
+
+.settings .choice {
+  min-height: 40px;
+}
+
+.settings section p {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.settings section button,
+.settings section .state {
+  margin-top: 14px;
+}
+
+.settings .row {
+  display: flex;
+  gap: 8px;
+}
+
+code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}

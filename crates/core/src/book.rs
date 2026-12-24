@@ -1,0 +1,386 @@
+//! A book is a note whose children, in tree order, are its manuscript. Notes
+//! marked as outside (people, places, research) stay out of it.
+
+use std::collections::{HashMap, HashSet};
+
+use huangnotes_doc::find::{Hit, Query, find, replace};
+use huangnotes_doc::{Book, Section, html, text};
+use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ROOT;
+use crate::crypto::Keyring;
+use crate::error::{Error, Result};
+use crate::history::Reason;
+use crate::library::{Library, exists};
+use crate::notes::{open_title, subtree};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineRow {
+    pub id: String,
+    pub parent: String,
+    /// 1 for a direct child of the book.
+    pub depth: u32,
+    pub title: String,
+    pub kind: String,
+    pub words: u32,
+    pub status: Option<String>,
+    pub synopsis: Option<String>,
+    pub goal: Option<u32>,
+    pub point_of_view: Option<String>,
+    pub story_time: Option<String>,
+    pub locked: bool,
+    pub outside: bool,
+    /// The title is a working title and is not printed.
+    pub untitled: bool,
+    pub has_children: bool,
+    pub edited_at: i64,
+}
+
+/// Matches in one note.
+#[derive(Clone, Debug, Serialize)]
+pub struct FindResult {
+    pub id: String,
+    pub title: String,
+    pub hits: Vec<Hit>,
+}
+
+/// A part of the book as the reading view shows it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingPart {
+    pub id: String,
+    pub title: Option<String>,
+    pub level: u8,
+    pub html: String,
+    pub footnotes: Vec<String>,
+    pub words: u32,
+}
+
+fn rows(db: &Connection, key: Option<&Keyring>, parent: &str, depth: u32) -> Result<Vec<OutlineRow>> {
+    let mut query = db.prepare_cached(
+        "SELECT n.id, n.title, n.sealed_title, n.kind, n.words, n.meta, n.edited_at,
+           EXISTS(SELECT 1 FROM branches c JOIN notes k ON k.id = c.note_id
+                  WHERE c.parent_id = n.id AND c.deleted = 0 AND k.trashed_at IS NULL AND k.purged = 0)
+         FROM branches b JOIN notes n ON n.id = b.note_id
+         WHERE b.parent_id = ? AND b.deleted = 0 AND n.trashed_at IS NULL AND n.purged = 0
+         ORDER BY b.pos, b.note_id",
+    )?;
+    let rows = query.query_map([parent], |r| {
+        let id: String = r.get(0)?;
+        let (title, locked) = open_title(key, &id, r.get(1)?, r.get(2)?);
+        let meta: Value = serde_json::from_str(r.get_ref(5)?.as_str()?).unwrap_or_default();
+        let text = |name: &str| meta.get(name).and_then(Value::as_str).map(str::to_owned);
+        Ok(OutlineRow {
+            parent: parent.to_owned(),
+            depth,
+            title,
+            locked,
+            kind: r.get(3)?,
+            words: r.get(4)?,
+            status: text("status"),
+            synopsis: text("synopsis"),
+            goal: meta.get("goal").and_then(Value::as_u64).map(|n| n as u32),
+            point_of_view: text("pointOfView"),
+            story_time: text("storyTime"),
+            outside: meta.get("include") == Some(&Value::Bool(false)),
+            untitled: meta.get("untitled") == Some(&Value::Bool(true)),
+            edited_at: r.get(6)?,
+            has_children: r.get(7)?,
+            id,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn walk(
+    db: &Connection,
+    key: Option<&Keyring>,
+    parent: &str,
+    depth: u32,
+    above: &mut Vec<String>,
+    out: &mut Vec<OutlineRow>,
+) -> Result<()> {
+    for row in rows(db, key, parent, depth)? {
+        let (id, outside) = (row.id.clone(), row.outside);
+        out.push(row);
+        // A clone may sit inside itself for a moment after a sync.
+        if !outside && !above.contains(&id) {
+            above.push(id.clone());
+            walk(db, key, &id, depth + 1, above, out)?;
+            above.pop();
+        }
+    }
+    Ok(())
+}
+
+/// Whether chapters sit below parts. The writer can say so on the book;
+/// otherwise the titles tell.
+fn has_parts(meta: &Value, outline: &[OutlineRow]) -> bool {
+    if let Some(parts) = meta.get("parts").and_then(Value::as_bool) {
+        return parts;
+    }
+    let looks = |depth: u32, words: &[&str]| {
+        outline.iter().filter(|r| r.depth == depth && !r.outside).any(|r| {
+            let title = r.title.to_lowercase();
+            words.iter().any(|w| title.starts_with(w))
+        })
+    };
+    looks(1, &["part ", "book ", "volume ", "phần ", "quyển ", "tập ", "卷", "部"])
+        || looks(1, &["第"]) && outline.iter().any(|r| r.depth == 1 && r.title.contains(['卷', '部']))
+        || looks(2, &["chapter ", "chương ", "hồi ", "第"])
+}
+
+impl Library {
+    /// The manuscript of a book, and the notes outside it that sit directly
+    /// among its parts.
+    pub fn outline(&self, id: &str) -> Result<Vec<OutlineRow>> {
+        let (db, key) = (self.read()?, self.key());
+        exists(&db, id)?;
+        let mut out = Vec::new();
+        walk(&db, key.as_ref(), id, 1, &mut vec![id.to_owned()], &mut out)?;
+        Ok(out)
+    }
+
+    /// Puts a book together. Any other note is taken as a book with one chapter.
+    pub fn compile(&self, id: &str) -> Result<Book> {
+        Ok(self.compile_parts(id)?.0)
+    }
+
+    fn compile_parts(&self, id: &str) -> Result<(Book, Vec<String>)> {
+        let note = self.note(id)?;
+        if note.locked {
+            return Err(Error::Locked);
+        }
+        let text =
+            |name: &str| note.meta.get(name).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned);
+        let mut book = Book {
+            title: note.title.clone(),
+            subtitle: text("subtitle"),
+            author: text("author").or_else(|| self.setting("author").ok()??.as_str().map(str::to_owned)),
+            language: text("language").unwrap_or_else(|| "en".into()),
+            description: text("description"),
+            cover: text("cover"),
+            scene_break: text("sceneBreak").unwrap_or_else(|| "* * *".into()),
+            sections: Vec::new(),
+        };
+        let mut ids = Vec::new();
+        let is_book = note.kind == "book";
+        let has_text = |doc: &Value| !text::plain(doc).trim().is_empty() || !text::files(doc).is_empty();
+        if let Some(doc) = note.content.filter(|c| note.kind == "text" && has_text(c)) {
+            book.sections.push(Section { title: (!is_book).then_some(note.title), level: 1, doc });
+            ids.push(id.to_owned());
+        }
+        let outline = self.outline(id)?;
+        let titled = if has_parts(&note.meta, &outline) { 2 } else { 1 };
+        let base = u32::from(!is_book && !ids.is_empty());
+        let locked = outline.iter().filter(|r| r.locked && !r.outside).count();
+        if locked > 0 {
+            return Err(Error::Locked);
+        }
+        let db = self.read()?;
+        for row in outline.into_iter().filter(|r| !r.outside && r.kind == "text") {
+            let doc = self.load(&db, &row.id)?.map(|(c, _)| (*c).clone()).unwrap_or_else(huangnotes_doc::empty);
+            let print = !row.untitled && row.depth <= titled && !row.title.is_empty();
+            if !print && !has_text(&doc) {
+                continue;
+            }
+            book.sections.push(Section {
+                title: print.then_some(row.title),
+                level: (row.depth + base).min(6) as u8,
+                doc,
+            });
+            ids.push(row.id);
+        }
+        Ok((book, ids))
+    }
+
+    /// The book as HTML, part by part, for reading it through.
+    pub fn read_through(
+        &self,
+        id: &str,
+        media_url: &dyn Fn(&str, &str) -> Option<String>,
+    ) -> Result<(Book, Vec<ReadingPart>)> {
+        let (book, ids) = self.compile_parts(id)?;
+        let mut footnote = 1;
+        let parts = book
+            .sections
+            .iter()
+            .zip(ids)
+            .map(|(section, id)| {
+                let options = html::HtmlOptions {
+                    media_url,
+                    note_url: &|_| None,
+                    scene_break: &book.scene_break,
+                    heading_shift: 2,
+                    xhtml: false,
+                    lazy: true,
+                    footnote_start: footnote,
+                };
+                let rendered = html::render(&section.doc, &options);
+                footnote += rendered.footnotes.len();
+                ReadingPart {
+                    id,
+                    title: section.title.clone(),
+                    level: section.level,
+                    html: rendered.html,
+                    footnotes: rendered.footnotes,
+                    words: text::count_doc(&section.doc).words,
+                }
+            })
+            .collect();
+        let head = Book { sections: Vec::new(), ..book };
+        Ok((head, parts))
+    }
+
+    /// Finds text in a note and everything inside it, in tree order.
+    pub fn find(&self, inside: &str, query: &Query) -> Result<Vec<FindResult>> {
+        let (db, key) = (self.read()?, self.key());
+        let mut out = Vec::new();
+        let mut left = 5000usize;
+        for id in self.in_order(&db, inside)? {
+            let (kind, title, sealed): (String, String, Option<Vec<u8>>) = db
+                .prepare_cached("SELECT kind, title, sealed_title FROM notes WHERE id = ?")?
+                .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            if kind != "text" || left == 0 {
+                continue;
+            }
+            let content = match self.load(&db, &id) {
+                Ok(Some((content, _))) => content,
+                Ok(None) | Err(Error::Locked) => continue,
+                Err(e) => return Err(e),
+            };
+            let mut hits = find(&content, query);
+            hits.truncate(left);
+            left -= hits.len();
+            if !hits.is_empty() {
+                let title = open_title(key.as_ref(), &id, title, sealed).0;
+                out.push(FindResult { id, title, hits });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Like `subtree`, in the order the tree shows.
+    fn in_order(&self, db: &Connection, id: &str) -> Result<Vec<String>> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id.to_owned()];
+        let mut out = Vec::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            stack.extend(rows(db, None, &id, 0)?.into_iter().rev().map(|r| r.id));
+            if id != ROOT {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Replaces text in several notes at once. `skip` lists, for a note, the
+    /// numbers of hits to leave alone. Each note's old version is kept.
+    pub fn replace(&self, notes: &HashMap<String, HashSet<usize>>, query: &Query, with: &str) -> Result<usize> {
+        self.write(|w| {
+            let mut done = 0;
+            for (id, skip) in notes {
+                let Some((content, _)) = self.load(&w.tx, id)? else { continue };
+                let mut next = (*content).clone();
+                let count = replace(&mut next, query, with, skip);
+                if count > 0 {
+                    w.keep_version(id, Reason::Replace, "")?;
+                    w.put_content(id, &next)?;
+                    done += count;
+                }
+            }
+            Ok(done)
+        })
+    }
+
+    /// Words in a note and everything inside it that belongs to the manuscript.
+    pub fn manuscript_words(&self, id: &str) -> Result<u32> {
+        let own = self.note(id)?.words;
+        Ok(own + self.outline(id)?.iter().filter(|r| !r.outside).map(|r| r.words).sum::<u32>())
+    }
+
+    /// How many notes are inside a note.
+    pub fn count_inside(&self, id: &str) -> Result<usize> {
+        Ok(subtree(&*self.read()?, id)?.len() - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewNote;
+    use crate::library::testing::*;
+    use serde_json::json;
+
+    fn book(lib: &TestLibrary) -> String {
+        lib.create(NewNote {
+            kind: "book".into(),
+            title: "The Salt Road".into(),
+            meta: json!({"author": "H. F. Long"}).as_object().unwrap().clone(),
+            ..NewNote::default()
+        })
+        .unwrap()
+    }
+
+    fn sections(book: &Book) -> Vec<(Option<&str>, u8)> {
+        book.sections.iter().map(|s| (s.title.as_deref(), s.level)).collect()
+    }
+
+    #[test]
+    fn compiles_chapters_and_scenes() {
+        let lib = library();
+        let id = book(&lib);
+        let one = lib.add_text(&id, "Chapter One", &["Opening."]);
+        lib.add_text(&one, "Mai arrives", &["Scene."]);
+        lib.add_text(&id, "Chapter Two", &["Later."]);
+        let people = lib.add(&id, "People");
+        lib.add_text(&people, "Mai", &["Tall."]);
+        lib.set_meta(&people, json!({"include": false}).as_object().unwrap()).unwrap();
+
+        let compiled = lib.compile(&id).unwrap();
+        assert_eq!(compiled.author.as_deref(), Some("H. F. Long"));
+        assert_eq!(sections(&compiled), [(Some("Chapter One"), 1), (None, 2), (Some("Chapter Two"), 1)]);
+        assert_eq!(lib.manuscript_words(&id).unwrap(), 3);
+        let outline = lib.outline(&id).unwrap();
+        assert_eq!(outline.len(), 4);
+        assert!(outline[3].outside);
+    }
+
+    #[test]
+    fn prints_titles_of_chapters_inside_parts() {
+        let lib = library();
+        let id = book(&lib);
+        let part = lib.add(&id, "Part One");
+        let chapter = lib.add_text(&part, "Chapter 1", &["Text."]);
+        lib.add_text(&chapter, "a scene", &["More."]);
+        assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (Some("Chapter 1"), 2), (None, 3)]);
+        lib.set_meta(&id, json!({"parts": false}).as_object().unwrap()).unwrap();
+        assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (None, 2), (None, 3)]);
+    }
+
+    #[test]
+    fn replaces_a_name_across_the_book() {
+        let lib = library();
+        let id = book(&lib);
+        let one = lib.add_text(&id, "One", &["Ann ran. Ann fell."]);
+        let two = lib.add_text(&id, "Two", &["Annual report by Ann."]);
+        let query = Query { text: "Ann".into(), case: true, word: true };
+        let found = lib.find(&id, &query).unwrap();
+        assert_eq!(
+            found.iter().map(|f| (f.title.as_str(), f.hits.len())).collect::<Vec<_>>(),
+            [("One", 2), ("Two", 1)]
+        );
+
+        let notes = HashMap::from([(one.clone(), HashSet::from([1])), (two.clone(), HashSet::new())]);
+        assert_eq!(lib.replace(&notes, &query, "Mai").unwrap(), 2);
+        assert_eq!(lib.text(&one), "Mai ran. Ann fell.");
+        assert_eq!(lib.text(&two), "Annual report by Mai.");
+        assert_eq!(lib.revisions(&two).unwrap()[0].reason, "replace");
+    }
+}

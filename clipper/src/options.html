@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>HuangNotes clipper</title>
+    <link rel="icon" href="icon/32.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body class="settings">
+    <main>
+      <header>
+        <img src="icon/128.png" width="40" height="40" alt="" />
+        <h1>HuangNotes clipper</h1>
+      </header>
+      <form id="connection">
+        <div role="radiogroup" aria-labelledby="place">
+          <span class="name" id="place">Where clippings go</span>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="place" value="computer" />HuangNotes on this computer</label>
+            <label class="choice"><input type="radio" name="place" value="server" />My HuangNotes server</label>
+          </div>
+        </div>
+        <label class="field" id="address" hidden>
+          <span class="name">Address of the server</span>
+          <input name="address" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://notes.example.org" />
+        </label>
+        <div class="field">
+          <label class="name" for="code">Code</label>
+          <input id="code" name="code" autocomplete="off" spellcheck="false" aria-describedby="code-help" />
+          <p class="help" id="code-help" data-place="computer">
+            In HuangNotes, open Settings &gt; Web clipper, turn the clipper on and copy the code from there.
+          </p>
+          <p class="help" data-place="server" hidden>
+            On the server, run <code>huangnotes-server device add clipper</code> and copy the code it shows.
+          </p>
+        </div>
+        <p class="state" id="state" role="status"></p>
+        <div class="row">
+          <button class="solid">Save</button>
+          <button type="button" id="test">Test connection</button>
+        </div>
+        <p class="help">The code stays in this browser. Clippings go to this HuangNotes and nowhere else.</p>
+      </form>
+      <section>
+        <h2>Pictures from other sites</h2>
+        <p>
+          The clipper copies the pictures that a page may read. Many pages show pictures that lie on another site, which
+          keeps them from the page. In the note, those stay links. If you allow the clipper to read all sites, it copies
+          them too. It does so only for a page that you save.
+        </p>
+        <button type="button" id="allow">Allow</button>
+        <p class="state" id="allowed" role="status"></p>
+      </section>
+      <section>
+        <h2>Shortcut</h2>
+        <p id="shortcut"></p>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "@excalidraw/mermaid-to-excalidraw",
+  "version": "2.2.2",
+  "description": "Stands in for the Mermaid importer of Excalidraw, which would add 100 MB of packages for a tool that this app doesn't show.",
+  "private": true,
+  "type": "module",
+  "main": "index.js"
+}

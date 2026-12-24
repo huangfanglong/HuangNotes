@@ -1,0 +1,160 @@
+/* What only the editor shows on top of the manuscript. */
+.ProseMirror {
+  position: relative;
+  min-height: 40vh;
+  padding: 0 var(--gutter) 40vh;
+  outline: none;
+  white-space: break-spaces;
+  font-variant-ligatures: common-ligatures;
+  caret-color: var(--accent);
+  counter-reset: footnote;
+}
+.ProseMirror [contenteditable='false'] {
+  white-space: normal;
+}
+.ProseMirror.typewriter {
+  padding-bottom: 60vh;
+}
+
+/* The heading's placeholder is only a hint, so it stays quiet. */
+.ProseMirror .is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink-3);
+  text-indent: 0;
+  pointer-events: none;
+}
+
+.ProseMirror.dim > * {
+  opacity: 0.32;
+  transition: opacity var(--calm);
+}
+.ProseMirror.dim > .now {
+  opacity: 1;
+}
+
+.ProseMirror .comment {
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  border-bottom: 1.5px solid color-mix(in oklab, var(--accent) 55%, transparent);
+  cursor: pointer;
+}
+.ProseMirror .found {
+  background: var(--mark-1);
+}
+.ProseMirror .found.current {
+  background: var(--accent);
+  color: var(--page);
+}
+
+.ProseMirror sup[data-footnote] {
+  counter-increment: footnote;
+  padding: 0 0.12em;
+  color: var(--accent);
+  cursor: pointer;
+}
+.ProseMirror sup[data-footnote]::after {
+  content: counter(footnote);
+  font-size: 0.68em;
+  font-weight: 640;
+}
+.ProseMirror sup.ProseMirror-selectednode {
+  background: var(--tint);
+  outline: 1.5px solid var(--accent);
+}
+
+.ProseMirror hr.scene.ProseMirror-selectednode {
+  background: var(--tint);
+  outline: 1.5px solid var(--accent);
+}
+
+.ProseMirror figcaption[data-empty='Caption']::before {
+  content: 'Caption';
+  float: none;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--quick);
+}
+.ProseMirror figure:is(.selected, .now, :hover) figcaption[data-empty='Caption']::before {
+  opacity: 1;
+}
+.ProseMirror figure.selected .media > * {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.ProseMirror .missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 130px;
+  padding: 20px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-2);
+  font: var(--t-3) / 1.45 var(--sans);
+  color: var(--ink-2);
+}
+.ProseMirror .missing button {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
+}
+.ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  pointer-events: none;
+}
+.ProseMirror .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.ProseMirror.resize-cursor {
+  cursor: col-resize;
+}
+
+.ProseMirror-gapcursor::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 22px;
+  border-top: 2px solid var(--accent);
+}
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+
+/* Syntax colours borrow the marks and stay close to the ink. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--ink-3);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-title,
+.hljs-name {
+  color: var(--accent);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-addition {
+  color: var(--good);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol {
+  color: var(--warn);
+}
+.hljs-deletion {
+  color: var(--bad);
+}
