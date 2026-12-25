@@ -1,0 +1,29 @@
+/*
+ * Some fonts have loose accents but not the Vietnamese letters made with them.
+ * A browser would put accent and letter together, and the accent ends up beside
+ * its place. In a text with such a font these letters come from here instead.
+ */
+@font-face {
+  font-family: 'Literata Vietnamese';
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('../../../node_modules/@fontsource-variable/literata/files/literata-vietnamese-standard-normal.woff2') format('woff2-variations');
+  unicode-range: U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9;
+}
+@font-face {
+  font-family: 'Literata Vietnamese';
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('../../../node_modules/@fontsource-variable/literata/files/literata-vietnamese-standard-italic.woff2') format('woff2-variations');
+  unicode-range: U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9;
+}
+@font-face {
+  font-family: 'Archivo Vietnamese';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../../node_modules/@fontsource-variable/archivo/files/archivo-vietnamese-standard-normal.woff2') format('woff2-variations');
+  unicode-range: U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9;
+}

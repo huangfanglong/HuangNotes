@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::crypto::SealedFile;
 use crate::error::{Error, Result};
+use crate::fonts::is_font;
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library, Write};
 
@@ -264,8 +265,11 @@ impl Library {
                 w.tx.prepare("SELECT owner FROM file_uses WHERE hash = ? AND owner NOT LIKE 'revision %'")?
                     .query_map([hash], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
-            for note in owners {
-                w.changed_note(&note);
+            for owner in owners {
+                match owner.strip_prefix("setting ") {
+                    Some(key) => w.changed_setting(key),
+                    None => w.changed_note(&owner),
+                }
             }
             Ok(())
         })
@@ -289,6 +293,9 @@ impl Write<'_> {
         let dir = self.lib.dir();
         for hash in hashes {
             let Some(info) = file(&self.tx, hash)?.filter(|f| f.here) else { continue };
+            if is_font(&self.tx, hash)? {
+                continue;
+            }
             let open_use: bool = self.tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM file_uses u
                    LEFT JOIN revisions r ON u.owner = 'revision ' || r.id
@@ -405,6 +412,8 @@ fn sniff(head: &[u8], name: &str) -> &'static str {
         _ if at(0, b"fLaC") => "audio/flac",
         _ if at(0, b"ID3") || at(0, b"\xff\xfb") || at(0, b"\xff\xf3") => "audio/mpeg",
         _ if at(0, b"%PDF-") => "application/pdf",
+        _ if at(0, b"OTTO") => "font/otf",
+        _ if at(0, b"\0\x01\0\0") || at(0, b"true\0") => "font/ttf",
         _ => match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
             "svg" if head.windows(4).any(|w| w == b"<svg") => "image/svg+xml",
             "txt" | "md" | "csv" => "text/plain",

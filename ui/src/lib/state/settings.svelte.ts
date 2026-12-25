@@ -1,4 +1,6 @@
 import { call } from '../api';
+import { readFace, type Face } from '../faces';
+import type { Look } from '../look';
 
 /** The one colour of the interface. */
 export const ACCENTS = { pine: 'Pine', slate: 'Slate', ink: 'Ink blue', mulberry: 'Mulberry', graphite: 'Graphite' } as const;
@@ -23,20 +25,10 @@ export function clothOf(name: unknown): Cloth {
   return typeof name === 'string' && Object.hasOwn(CLOTHS, name) ? (name as Cloth) : 'slate';
 }
 
-export const FACES = {
-  literata: { name: 'Literata', css: "'Literata Variable'", scale: 1 },
-  source: { name: 'Source Serif', css: "'Source Serif 4 Variable'", scale: 1.03 },
-  garamond: { name: 'EB Garamond', css: "'EB Garamond Variable'", scale: 1.12 },
-  gentium: { name: 'Gentium Book', css: "'Gentium Book Plus'", scale: 1.05 },
-  vollkorn: { name: 'Vollkorn', css: "'Vollkorn Variable'", scale: 1.04 },
-  archivo: { name: 'Archivo', css: "'Archivo Variable'", scale: 0.95 },
-  courier: { name: 'Courier', css: "'Courier New', Courier", scale: 1 },
-} as const;
-export type Face = keyof typeof FACES;
-
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
   accent: Accent;
+  /** The one choice that goes along to other devices, together with the font. */
   face: Face;
   /** Size of the manuscript in pixels. */
   size: number;
@@ -102,12 +94,25 @@ class SettingsStore {
     // Settings of an older version that are no longer in use are dropped.
     const known = Object.entries(saved ?? {}).filter(([name]) => name in DEFAULTS);
     this.all = { ...DEFAULTS, ...Object.fromEntries(known) };
+    await this.followFace();
   }
 
-  /** How paragraphs are told apart in a text of this kind. */
-  paragraphs(inBook: boolean): 'indent' | 'space' {
-    const { indent } = this.all;
-    return indent === 'everywhere' || (indent === 'books' && inBook) ? 'indent' : 'space';
+  /** Takes the typeface that was chosen last on any device. */
+  async followFace(): Promise<void> {
+    const chosen = await call('setting.get', { key: 'typeface' });
+    this.all.face = readFace(chosen) ?? readFace(this.all.face) ?? DEFAULTS.face;
+  }
+
+  async setFace(face: Face): Promise<void> {
+    this.set('face', face);
+    await call('setting.set', { key: 'typeface', value: face });
+  }
+
+  /** How a text of this kind is set, unless the note says otherwise. */
+  look(inBook: boolean): Look {
+    const { face, size, leading, measure, indent, justify } = this.all;
+    const paragraphs = indent === 'everywhere' || (indent === 'books' && inBook) ? 'indent' : 'space';
+    return { face, size, leading, measure, paragraphs, justify };
   }
 
   set<K extends keyof Settings>(name: K, value: Settings[K]): void {

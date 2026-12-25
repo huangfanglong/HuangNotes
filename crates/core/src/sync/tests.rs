@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use huangnotes_doc::text::plain;
 use huangnotes_remote::MemoryRemote;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::library::testing::*;
@@ -395,6 +395,38 @@ async fn large_files_travel_in_parts() {
     assert!(!b.file(&file.hash).unwrap().unwrap().here);
     assert!(fetch_file(&b.lib, b.id, &b.remote, &b.vault, &file.hash).await.unwrap());
     assert_eq!(b.open_file(&file.hash).unwrap().read_all().unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn a_font_travels_with_the_notes_that_use_it() {
+    let (a, b) = pair().await;
+    let id = a.add_text(ROOT, "Letter", &["Dear Mai,"]);
+    let style = |name: &str, mark: &[u8]| {
+        let path = a.dir.path().join(name);
+        std::fs::write(&path, crate::fonts::tests::font(8, None, mark)).unwrap();
+        let source = crate::FontSource { path, index: 0, weight: 400, italic: false };
+        json!({ "name": name, "scale": 1, "files": a.add_font(name, &[source]).unwrap() })
+    };
+    let (hand, print) = (style("Hand", b"hand"), style("Print", b"print"));
+    a.set_meta(&id, json!({ "look": { "face": hand } }).as_object().unwrap()).unwrap();
+    a.set_setting("typeface", &print).unwrap();
+    // Tried once, but nothing is set in it.
+    let tried = style("Tried", b"tried");
+    a.sync().await;
+    b.sync().await;
+
+    let has = |face: &Value| b.file(face["files"][0]["file"].as_str().unwrap()).unwrap().is_some_and(|f| f.here);
+    assert_eq!((has(&hand), has(&print), has(&tried)), (true, true, false));
+    assert_eq!(b.note(&id).unwrap().meta["look"]["face"], hand);
+    assert_eq!(b.setting("typeface").unwrap(), Some(print));
+    assert_eq!(b.fonts().unwrap().len(), 2);
+
+    // The text of a protected note is locked on the disk, its font is not.
+    b.set_password("a long password").unwrap();
+    b.protect(&id, true, false).unwrap();
+    b.lock().unwrap();
+    assert!(b.note(&id).unwrap().locked);
+    assert!(b.open_file(hand["files"][0]["file"].as_str().unwrap()).is_ok());
 }
 
 #[tokio::test]

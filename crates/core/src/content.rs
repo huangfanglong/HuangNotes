@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::fonts;
 use crate::history::Reason;
 use crate::ids::{Versions, now_ms};
 use crate::library::{Entity, Library, Write, exists};
@@ -259,22 +260,34 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Records which files the note shows: those in its content, and its cover.
+    /// Records which files the note shows: those in its content, its cover and
+    /// the font its text is set in.
     pub fn derive_file_uses(&self, id: &str) -> Result<()> {
         let (kind, meta): (String, String) =
             self.tx.query_row("SELECT kind, meta FROM notes WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let content = match self.lib.load(&self.tx, id) {
-            Ok(content) => content,
-            // What it showed before still holds.
-            Err(Error::Locked) => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        let mut hashes = content.map(|(c, _)| files(&kind, &c)).unwrap_or_default();
         let meta: Value = serde_json::from_str(&meta)?;
-        hashes.extend(meta.get("cover").and_then(Value::as_str).map(str::to_owned));
-        self.tx.prepare_cached("DELETE FROM file_uses WHERE owner = ?")?.execute([id])?;
+        let mut hashes: Vec<String> =
+            meta.get("cover").and_then(Value::as_str).map(str::to_owned).into_iter().collect();
+        hashes.extend(meta.pointer("/look/face").map(fonts::files).unwrap_or_default());
+        match self.lib.load(&self.tx, id) {
+            Ok(content) => {
+                hashes.extend(content.map(|(c, _)| files(&kind, &c)).unwrap_or_default());
+                self.put_file_uses(id, &hashes)
+            }
+            // What its content showed before still holds.
+            Err(Error::Locked) => self.add_file_uses(id, &hashes),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn put_file_uses(&self, owner: &str, hashes: &[String]) -> Result<()> {
+        self.tx.prepare_cached("DELETE FROM file_uses WHERE owner = ?")?.execute([owner])?;
+        self.add_file_uses(owner, hashes)
+    }
+
+    fn add_file_uses(&self, owner: &str, hashes: &[String]) -> Result<()> {
         for hash in hashes {
-            self.tx.prepare_cached("INSERT OR IGNORE INTO file_uses VALUES (?, ?)")?.execute([&hash, id])?;
+            self.tx.prepare_cached("INSERT OR IGNORE INTO file_uses VALUES (?, ?)")?.execute([hash.as_str(), owner])?;
         }
         Ok(())
     }

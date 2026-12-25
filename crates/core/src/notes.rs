@@ -47,6 +47,9 @@ pub struct Crumb {
     pub color: Option<String>,
     /// Kept out of the manuscript, which goes for everything below it.
     pub outside: bool,
+    /// How texts inside this note are set, if it decides that for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,6 +113,7 @@ struct RowMeta {
     color: Option<String>,
     status: Option<String>,
     include: Option<bool>,
+    look: Option<Value>,
 }
 
 const LIVE: &str = "n.trashed_at IS NULL AND n.purged = 0";
@@ -175,16 +179,24 @@ fn crumb(db: &Connection, key: Option<&Keyring>, id: &str) -> Result<Crumb> {
     Ok(query.query_row([id], |r| {
         let meta: RowMeta = serde_json::from_str(r.get_ref(3)?.as_str()?).unwrap_or_default();
         let (title, _) = open_title(key, id, r.get(0)?, r.get(1)?);
+        let kind: String = r.get(2)?;
         Ok(Crumb {
             id: id.to_owned(),
             title,
-            kind: r.get(2)?,
             has_children: r.get(4)?,
             icon: meta.icon,
             color: meta.color,
             outside: meta.include == Some(false),
+            look: meta.look.filter(|look| goes_inside(&kind, look)),
+            kind,
         })
     })?)
+}
+
+/// Whether the text settings of a note are for the notes inside it as well. A
+/// book has no text but theirs; any other note says so.
+pub(crate) fn goes_inside(kind: &str, look: &Value) -> bool {
+    kind == "book" || look.get("inside") == Some(&Value::Bool(true))
 }
 
 /// From just below the root down to `id` itself. Empty for the root.
@@ -858,6 +870,22 @@ mod tests {
         assert_eq!(inside[0].status.as_deref(), Some("draft"));
         assert_ne!(inside[0].id, one);
         assert_eq!(lib.text(&inside[0].id), "It began.");
+    }
+
+    #[test]
+    fn text_settings_reach_the_notes_inside() {
+        let lib = library();
+        let new = |parent: &str, kind: &str, look: Value| {
+            let meta = json!({ "look": look }).as_object().unwrap().clone();
+            lib.create(NewNote { parent: parent.into(), kind: kind.into(), meta, ..NewNote::default() }).unwrap()
+        };
+        let book = new(ROOT, "book", json!({ "size": 21 }));
+        let part = new(&book, "text", json!({ "size": 30 }));
+        let chapter = new(&part, "text", json!({ "size": 16, "inside": true }));
+        let scene = lib.add(&chapter, "Scene");
+        let looks: Vec<_> = lib.note(&scene).unwrap().places.remove(0).into_iter().map(|c| c.look).collect();
+        // The part keeps its size to itself.
+        assert_eq!(looks, [Some(json!({ "size": 21 })), None, Some(json!({ "size": 16, "inside": true }))]);
     }
 
     #[test]

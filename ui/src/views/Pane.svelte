@@ -16,6 +16,7 @@
   import RecentView from './RecentView.svelte';
   import SettingsView from './SettingsView.svelte';
   import StatusLine from './StatusLine.svelte';
+  import TextPanel from './TextPanel.svelte';
   import TrashView from './TrashView.svelte';
 
   let { tab, pane, index, narrow }: { tab: Tab; pane: Pane; index: number; narrow: boolean } = $props();
@@ -57,6 +58,8 @@
     return path.find((c) => c.kind === 'book')?.id ?? null;
   });
   const outside = $derived(note?.meta.include === false);
+  /** There is a text here, or a book full of them, and it can be set differently. */
+  const sets = $derived(!!note && !note.locked && !note.trashed && ['text', 'book'].includes(note.kind) && ['note', 'read'].includes(view.name));
 
   const title = $derived(view.name === 'note' ? '' : VIEWS[view.name].title);
 
@@ -110,6 +113,10 @@
         {#if session}<span class="here">{session.title || (note?.locked ? 'Protected note' : note ? 'Untitled' : '')}</span>{/if}
       </nav>
       <div class="tools">
+        {#if sets && session}
+          <IconButton icon="text-aa" label="Typeface, size and spacing" popovertarget="text-{pane.number}" />
+          <TextPanel {session} pane={pane.number} front={tab === workspace.tab} sample={note?.kind === 'book' && view.name === 'note'} />
+        {/if}
         {#if view.name === 'note' && note}
           <IconButton icon="corners-out" label="Focus mode" shortcut="F11" onclick={actions.focus.run} />
           {#if tab.panes.length === 1 && !narrow}
@@ -137,8 +144,8 @@
       <NoteView {session} {pane} {active} />
     {/key}
     {#if !workspace.focus && note && !note.locked}<StatusLine {session} {pane} {book} />{/if}
-  {:else if view.name === 'read'}
-    {#key view.id}<ReadView id={view.id} />{/key}
+  {:else if view.name === 'read' && session}
+    {#key view.id}<ReadView {session} />{/key}
   {:else if view.name === 'graph'}
     {#await import('../lib/graph/GraphView.svelte') then { default: GraphView }}<GraphView id={view.id} />{/await}
   {:else if view.name === 'find'}

@@ -2,10 +2,12 @@
   import { untrack } from 'svelte';
   import { beforeClosing, call, desktop, onEvent, onSignedOut, reason, session } from './lib/api';
   import { commands } from './lib/commands';
+  import { retryFonts } from './lib/faces';
   import { fillScreen, frameless, setWindowTheme } from './lib/frame.svelte';
+  import { lookVars } from './lib/look';
   import { library } from './lib/state/library.svelte';
   import { sessions } from './lib/state/session.svelte';
-  import { FACES, settings } from './lib/state/settings.svelte';
+  import { settings } from './lib/state/settings.svelte';
   import { theme } from './lib/state/theme.svelte';
   import { toasts } from './lib/state/toasts.svelte';
   import { workspace } from './lib/state/workspace.svelte';
@@ -55,6 +57,8 @@
   function take(event: LibraryEvent) {
     switch (event.type) {
       case 'changes':
+        if (event.synced) retryFonts();
+        if (event.everything || event.settings.includes('typeface')) void settings.followFace().catch((e) => toasts.error(e));
         return void library.apply(event).catch((e) => toasts.error(e));
       case 'sync':
         library.remotes = event.remotes;
@@ -90,14 +94,10 @@
   // Theme, accent and type are set on the document, so that dialogs in the
   // browser's top layer have them too.
   $effect(() => {
-    const { accent, face, size, leading, measure } = settings.all;
     const root = document.documentElement;
     root.dataset.theme = theme.dark ? 'dark' : 'light';
-    root.dataset.accent = accent;
-    root.style.setProperty('--face', FACES[face].css);
-    root.style.setProperty('--text-size', `${size * FACES[face].scale}px`);
-    root.style.setProperty('--leading', String(leading));
-    root.style.setProperty('--measure', String(measure));
+    root.dataset.accent = settings.all.accent;
+    for (const [name, value] of lookVars(settings.look(false))) root.style.setProperty(name, value);
   });
 
   $effect(() => {

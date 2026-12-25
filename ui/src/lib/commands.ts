@@ -101,6 +101,14 @@ export const actions = {
   exportNote: { label: 'Export this note', icon: 'export', words: 'word markdown html pdf print', when: onText, run: () => ask.exportNote(workspace.noteId!) },
   connections: { label: 'Show connections', icon: 'graph', words: 'map graph relations links', when: onNote, run: () => workspace.show({ name: 'graph', id: workspace.noteId! }) },
   keep: { label: 'Keep a version', icon: 'clock-counter-clockwise', shortcut: 'Mod+S', words: 'save history snapshot', when: onNote, run: keepVersion },
+  text: {
+    label: 'Typeface, size and spacing of this note',
+    icon: 'text-aa',
+    words: 'font text look width lines paragraphs',
+    when: () => !workspace.focus && (onText() || (onNote() && sessions.get(workspace.noteId!)?.note?.kind === 'book')),
+    // The list this was chosen from closes first.
+    run: () => requestAnimationFrame(() => document.getElementById(`text-${workspace.pane.number}`)?.showPopover()),
+  },
   focus: { label: 'Focus mode', icon: 'corners-out', shortcut: 'F11', words: 'only the page full screen distraction', when: onNote, run: () => (workspace.focus = !workspace.focus) },
   dim: { label: 'Dim other paragraphs', icon: 'article', words: 'focus', run: () => settings.set('dim', !settings.all.dim) },
   typewriter: { label: 'Typewriter scrolling', icon: 'arrows-in-line-vertical', words: 'hold the line in place', run: () => settings.set('typewriter', !settings.all.typewriter) },

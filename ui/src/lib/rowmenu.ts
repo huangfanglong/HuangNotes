@@ -29,6 +29,22 @@ export function kindsMenu(parent: string, after: string | undefined, inBook: boo
   return inBook ? kinds : [...kinds, { label: 'Book', icon: 'book', run: () => ask.newBook(parent, after) }];
 }
 
+/** What can go inside the note on this line of the tree. */
+export function insideMenu(row: Row, key: string): MenuEntry[] {
+  return kindsMenu(row.id, undefined, row.kind === 'book' || library.inBook(key));
+}
+
+/** What can be added to the tree as it is shown, with all notes or only one branch. */
+export function addMenu(): MenuEntry[] {
+  const { shelf, top } = library;
+  return [
+    { heading: top ? `New in “${top.locked ? 'Protected note' : top.title || 'Untitled'}”` : 'New' },
+    ...kindsMenu(shelf, undefined, library.inBook(`${shelf}/`)),
+    'line',
+    { label: 'Import', icon: 'download-simple', run: () => ask.importFiles(shelf) },
+  ];
+}
+
 export async function removeRow(row: Row): Promise<void> {
   await attempt(async () => {
     const { trashed, inside } = await workspace.remove(row);
@@ -62,11 +78,11 @@ export function rowMenu(row: Row, key: string, rename: () => void): MenuEntry[] 
   const top = library.shelf === row.id;
   const prose = row.kind === 'text';
   return [
+    { label: 'New inside', icon: 'plus', items: insideMenu(row, key) },
+    { label: 'New below', icon: 'arrows-in-line-vertical', items: kindsMenu(row.parent, row.id, inBook) },
+    'line',
     { label: 'Open in a new tab', icon: 'tabs', run: () => workspace.open(row.id, { where: 'tab', key }) },
     { label: 'Open beside', icon: 'square-split-horizontal', run: () => workspace.open(row.id, { where: 'beside', key }) },
-    'line',
-    { label: 'New inside', icon: 'plus', items: kindsMenu(row.id, undefined, inBook || book) },
-    { label: 'New below', icon: 'arrows-in-line-vertical', items: kindsMenu(row.parent, row.id, inBook) },
     'line',
     { label: 'Rename', icon: 'pencil-simple', shortcut: 'F2', disabled: row.locked, run: rename },
     {

@@ -1,4 +1,5 @@
 /** Shapes the core sends. Names follow the Rust structs in crates/core. */
+import type { OwnLook } from './look';
 
 export type Kind = 'root' | 'text' | 'book' | 'sheet' | 'mindmap' | 'sketch' | 'map';
 
@@ -27,6 +28,8 @@ export interface Crumb {
   color: string | null;
   /** Kept out of the manuscript, together with everything below it. */
   outside: boolean;
+  /** How texts inside this note are set, if it decides that for them. */
+  look?: OwnLook;
 }
 
 export type Status = 'idea' | 'draft' | 'revised' | 'final';
@@ -53,6 +56,8 @@ export interface Meta {
   language?: string;
   sceneBreak?: string;
   parts?: boolean;
+  /** How its text is set, where that isn't as usual. */
+  look?: OwnLook;
   [name: string]: unknown;
 }
 
@@ -210,6 +215,8 @@ export interface ReadingPart {
   html: string;
   footnotes: string[];
   words: number;
+  /** How its text is set, where that differs from the book. */
+  look?: OwnLook;
 }
 
 export interface Reading {

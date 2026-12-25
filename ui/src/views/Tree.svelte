@@ -2,7 +2,7 @@
   import { call } from '../lib/api';
   import { ROWS } from '../lib/editor/paste';
   import { listIcon } from '../lib/icons';
-  import { removeRow, rowMenu } from '../lib/rowmenu';
+  import { addMenu, insideMenu, removeRow, rowMenu } from '../lib/rowmenu';
   import { library, type TreeRow } from '../lib/state/library.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { where, workspace, type Where } from '../lib/state/workspace.svelte';
@@ -10,7 +10,7 @@
   import Button from '../lib/ui/Button.svelte';
   import Icon from '../lib/ui/Icon.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
-  import { openMenu } from '../lib/ui/menu.svelte';
+  import { menu, openMenu, type MenuEntry } from '../lib/ui/menu.svelte';
   import StatusMark from '../lib/ui/StatusMark.svelte';
 
   let { top }: { top: string } = $props();
@@ -45,6 +45,11 @@
     if (!key || !box || box.contains(document.activeElement)) return;
     const index = rows.findIndex((r) => r.key === key);
     if (index >= 0) show(index);
+  });
+
+  // The line that was marked for its menu, unless the keys are used in the tree.
+  $effect(() => {
+    if (!menu.open && !box?.contains(document.activeElement)) cursor = null;
   });
 
   /** Ids that other attributes point to can't hold spaces or slashes. */
@@ -99,6 +104,7 @@
       case 'Delete': if (item) { go(at + 1 < rows.length ? at + 1 : at - 1); void removeRow(item.row); } break;
       case 'ContextMenu':
         if (item) openMenu(box!.querySelector<HTMLElement>(`[data-key="${CSS.escape(item.key)}"]`)!, menuFor(item));
+        else openMenu(box!, addMenu());
         break;
       default: {
         // Typing a letter jumps to the next title that starts with it.
@@ -171,6 +177,22 @@
   }
 </script>
 
+{#snippet tool(icon: string, size: number, label: string, item: TreeRow, entries: () => MenuEntry[])}
+  <IconButton
+    {icon}
+    {size}
+    {label}
+    tabindex={-1}
+    onclick={(e) => {
+      e.stopPropagation();
+      // The line stays marked while the pointer is in the menu.
+      cursor = item.key;
+      openMenu(e.currentTarget, entries());
+    }}
+    ondblclick={(e) => e.stopPropagation()}
+  />
+{/snippet}
+
 {#if loaded && !rows.length}
   <div class="empty">
     {#if top === 'root'}
@@ -190,7 +212,7 @@
     tabindex="0"
     aria-activedescendant={active ? rowId(active) : undefined}
     onscroll={() => (scroll = box!.scrollTop)}
-    onblur={() => (cursor = null)}
+    onfocusout={(e) => !menu.open && !box!.contains(e.relatedTarget as Node | null) && (cursor = null)}
     {onkeydown}
   >
     <div class="all" style:height="{rows.length * LINE}px">
@@ -255,17 +277,9 @@
             <span class={['title', { nameless: !row.title }]}>{row.locked ? 'Protected note' : row.title || 'Untitled'}</span>
             {#if row.places > 1}<span class="places" title="In {row.places} places"><Icon name="copy-simple" size={13} /></span>{/if}
             {#if row.status}<span class="status"><StatusMark status={row.status} size={11} /></span>{/if}
-            <span class="more">
-              <IconButton
-                icon="dots-three"
-                size={17}
-                label="More"
-                tabindex={-1}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  openMenu(e.currentTarget, menuFor(item));
-                }}
-              />
+            <span class="tools">
+              {@render tool('plus', 15, 'New inside', item, () => [{ heading: 'New inside' }, ...insideMenu(row, key)])}
+              {@render tool('dots-three', 17, 'More', item, () => menuFor(item))}
             </span>
           {/if}
         </div>
@@ -384,24 +398,25 @@
   .status {
     padding-right: 5px;
   }
-  .more {
+  .tools {
     display: none;
+    flex: none;
   }
-  .row:hover .more,
-  .row:focus-within .more {
-    display: block;
+  .row:hover .tools,
+  .row:focus-within .tools {
+    display: flex;
   }
   .row:hover :is(.status, .places) {
     display: none;
   }
-  .more :global(button) {
+  .tools :global(button) {
     width: 24px;
     height: 24px;
   }
-  .row.selected .more :global(button) {
+  .row.selected .tools :global(button) {
     color: var(--ink);
   }
-  .row.selected .more :global(button:hover) {
+  .row.selected .tools :global(button:hover) {
     background: color-mix(in oklab, var(--ink) 12%, var(--label));
     color: var(--ink);
   }

@@ -25,9 +25,19 @@ npm run desktop:build    # make an installer in target/release/bundle
   lists the recent ones. Below are sync, dark or light, trash and settings.
 - A note that holds others lists them below its text. "Also show it in" in its
   menu puts it in a second place, "Show only this branch" narrows the tree to it.
+- A new note, spreadsheet, map or sketch starts from the + above the tree, from
+  the + that appears on a line of it (inside that note), or from a right click
+  anywhere in the tree.
 - Notes open in tabs, which come back at the next start. Ctrl+click or the middle
   button opens one behind, Ctrl+T, Ctrl+W and Ctrl+Tab work as in a browser. The
   menu of a note also opens it beside the one that is there.
+- Settings, Text says how texts look: typeface, size, spacing and the width of a
+  line. The button Aa above a note sets that note alone, or a whole book.
+- The list of typefaces has seven that come with the app and all fonts of the
+  computer. A font you choose is stored with your notes and syncs with them, so
+  devices without it show it as well. Fonts whose maker forbids copies stay where
+  they are; elsewhere one of the seven stands in for them. A page in a browser
+  isn't told which fonts a computer has and offers the seven and yours.
 - In a text, `/` inserts a picture, video, list, table, footnote, sheet, mind map
   or sketch. `@` links another note. Markdown works while typing and pasting.
   Settings, Shortcuts lists the rest.
@@ -113,7 +123,7 @@ Settings, Web clipper, and copy its code into the extension.
 |---|---|---|---|
 | Library | `%LOCALAPPDATA%\com.huangfanglong.huangnotes` | `~/Library/Application Support/com.huangfanglong.huangnotes` | `~/.local/share/com.huangfanglong.huangnotes` |
 
-`library/library.db` holds all notes, `library/files` pictures and videos,
+`library/library.db` holds all notes, `library/files` pictures, videos and fonts,
 `library/backups` a daily copy of the notes. Set `HUANGNOTES_DATA` to keep all of
 it somewhere else.
 

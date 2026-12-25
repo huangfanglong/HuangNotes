@@ -14,6 +14,7 @@ use crate::ROOT;
 use crate::crypto::Keyring;
 use crate::db::{self, Pool, Reader};
 use crate::error::{Error, Result};
+use crate::fonts;
 use crate::ids::{Clock, now_ms, random_name};
 
 /// Where a library lives.
@@ -392,8 +393,15 @@ impl Write<'_> {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, clock = excluded.clock",
             params![key, value, clock],
         )?;
-        self.changes.borrow_mut().settings.insert(key.to_owned());
+        if key == fonts::SETTING {
+            self.put_file_uses(&format!("setting {key}"), &fonts::files(&serde_json::from_str(value)?))?;
+        }
+        self.changed_setting(key);
         Ok(())
+    }
+
+    pub fn changed_setting(&self, key: &str) {
+        self.changes.borrow_mut().settings.insert(key.to_owned());
     }
 }
 

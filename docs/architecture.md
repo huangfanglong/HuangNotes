@@ -91,6 +91,18 @@ describes every table.
   are indexed one by one, `đ` as `d`.
 - **Protected notes** are encrypted with a random key, which is locked with the
   password (Argon2id, XChaCha20-Poly1305). They stay out of the index.
+- **Text settings.** The settings hold the defaults. A note's own are its property
+  `look`, any of `face`, `size`, `leading`, `measure`, `paragraphs` and `justify`.
+  What a note leaves open comes from the nearest note above it whose `look` goes
+  for the notes inside: a book's always does, any other's with `inside`. The core
+  hands these down with the path to a note (`Crumb.look`), the interface puts them
+  together (`ui/src/lib/look.ts`).
+- **Fonts.** A typeface from a computer is stored as `name` and `files`, one for
+  each style, by hash. The note or the setting `typeface` that names them uses
+  them like pictures: stored once, sent only if something is set in them. Marks in
+  the font say whether it may be embedded in a document that is edited elsewhere;
+  otherwise `files` stays empty. `crates/app/src/fonts` finds the fonts of the
+  computer, `crates/core/src/fonts.rs` takes one out of a collection.
 - **History** thins out with age: every version for two days, one an hour for a
   month, then one a day. Named and special versions stay.
 
@@ -107,7 +119,7 @@ place and no device has to be online for another.
 
 Merging needs no server and gives the same result in any order:
 
-- Titles, single properties, places in the tree and settings carry a hybrid
+- Titles, single properties, places in the tree and shared settings carry a hybrid
   logical clock. The later one wins, field by field.
 - Content carries a version vector. If neither version contains the other, the
   two are merged paragraph by paragraph against their common ancestor. Where both

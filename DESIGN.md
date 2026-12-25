@@ -56,9 +56,15 @@ takes on the colour of the open book, and a first page that is a shelf of books.
 
 - Interface: Archivo, 12 to 32 pixels in steps of about 1.14. Weight 400 for
   text, 560 for controls, 640 for headings.
-- Texts: Literata at 19 pixels, 1.7 lines, 66 characters. Six other faces, the
-  size, the spacing and the width can be chosen. Paragraphs have space between
-  them; in a book their first line is indented instead.
+- Texts: Literata at 19 pixels, 1.7 lines, 66 characters. Six other faces and
+  every font of the computer, the size, the spacing and the width can be chosen,
+  for all notes or for one. Paragraphs have space between them; in a book their
+  first line is indented instead.
+- Fonts look about equally large at the same size: half of the difference between
+  their x-height and Literata's is evened out. Letters that a font lacks come from
+  Literata, or from Archivo where the font has no serifs.
+- A list of fonts shows each name in its own font and tries the one under the
+  pointer out in the text.
 - Chinese and Japanese fall back to the serif faces of the system in texts and to
   its sans faces in the interface.
 
@@ -67,7 +73,8 @@ takes on the colour of the open book, and a first page that is a shelf of books.
 Corners of 4 pixels on small things, 6 on buttons, fields and rows, 10 on what
 floats and on the page. Rows and hairlines instead of boxes and cards. Only what
 floats has a shadow: menus, dialogs, the bar above a selection. Rows in the tree
-are 30 pixels high, buttons 34. Every line of a list has the icon of its note.
+are 30 pixels high, buttons 34. The tools of a row appear with the pointer. Every
+line of a list has the icon of its note.
 
 ## Motion
 

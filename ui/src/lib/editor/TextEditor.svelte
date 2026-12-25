@@ -10,6 +10,7 @@
   import { StarterKit } from '@tiptap/starter-kit';
   import { mount, unmount, untrack } from 'svelte';
   import { openOutside } from '../api';
+  import type { Look } from '../look';
   import { settings } from '../state/settings.svelte';
   import { workspace } from '../state/workspace.svelte';
   import type { DocNode } from '../types';
@@ -37,7 +38,8 @@
     content: DocNode;
     version: number;
     readonly: boolean;
-    /** Paragraphs and breaks look like those of a book. */
+    look: Look;
+    /** A break is a pause between scenes, not a line. */
     inBook?: boolean;
     placeholder?: string;
     language?: string;
@@ -51,6 +53,7 @@
     content,
     version,
     readonly,
+    look,
     inBook = false,
     placeholder = 'Write, or type / to insert something',
     language,
@@ -217,9 +220,9 @@
     const dom = editor.view.dom;
     dom.spellcheck = settings.all.spelling;
     if (language) dom.lang = language;
-    dom.dataset.paragraphs = settings.paragraphs(inBook);
+    dom.dataset.paragraphs = look.paragraphs;
     dom.dataset.divider = inBook ? 'scene' : 'line';
-    dom.dataset.justify = String(settings.all.justify);
+    dom.dataset.justify = String(look.justify);
     dom.classList.toggle('dim', settings.all.dim);
     dom.classList.toggle('typewriter', settings.all.typewriter || workspace.focus);
   });

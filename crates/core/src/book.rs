@@ -7,14 +7,14 @@ use huangnotes_doc::find::{Hit, Query, find, replace};
 use huangnotes_doc::{Book, Section, html, text};
 use rusqlite::Connection;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::ROOT;
 use crate::crypto::Keyring;
 use crate::error::{Error, Result};
 use crate::history::Reason;
 use crate::library::{Library, exists};
-use crate::notes::{open_title, subtree};
+use crate::notes::{goes_inside, open_title, subtree};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +37,9 @@ pub struct OutlineRow {
     pub untitled: bool,
     pub has_children: bool,
     pub edited_at: i64,
+    /// How its text is set, where that differs from the book.
+    #[serde(skip)]
+    pub(crate) look: Map<String, Value>,
 }
 
 /// Matches in one note.
@@ -57,6 +60,15 @@ pub struct ReadingPart {
     pub html: String,
     pub footnotes: Vec<String>,
     pub words: u32,
+    /// How its text is set, where that differs from the book.
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub look: Map<String, Value>,
+}
+
+/// The note behind a section of a compiled book.
+struct Origin {
+    id: String,
+    look: Map<String, Value>,
 }
 
 fn rows(db: &Connection, key: Option<&Keyring>, parent: &str, depth: u32) -> Result<Vec<OutlineRow>> {
@@ -89,6 +101,7 @@ fn rows(db: &Connection, key: Option<&Keyring>, parent: &str, depth: u32) -> Res
             untitled: meta.get("untitled") == Some(&Value::Bool(true)),
             edited_at: r.get(6)?,
             has_children: r.get(7)?,
+            look: meta.get("look").and_then(Value::as_object).cloned().unwrap_or_default(),
             id,
         })
     })?;
@@ -100,16 +113,21 @@ fn walk(
     key: Option<&Keyring>,
     parent: &str,
     depth: u32,
+    look: &Map<String, Value>,
     above: &mut Vec<String>,
     out: &mut Vec<OutlineRow>,
 ) -> Result<()> {
-    for row in rows(db, key, parent, depth)? {
+    for mut row in rows(db, key, parent, depth)? {
         let (id, outside) = (row.id.clone(), row.outside);
+        let own = std::mem::replace(&mut row.look, look.clone());
+        let handed = goes_inside(&row.kind, &Value::Object(own.clone()));
+        row.look.extend(own);
+        let inside = if handed { row.look.clone() } else { look.clone() };
         out.push(row);
         // A clone may sit inside itself for a moment after a sync.
         if !outside && !above.contains(&id) {
             above.push(id.clone());
-            walk(db, key, &id, depth + 1, above, out)?;
+            walk(db, key, &id, depth + 1, &inside, above, out)?;
             above.pop();
         }
     }
@@ -140,7 +158,7 @@ impl Library {
         let (db, key) = (self.read()?, self.key());
         exists(&db, id)?;
         let mut out = Vec::new();
-        walk(&db, key.as_ref(), id, 1, &mut vec![id.to_owned()], &mut out)?;
+        walk(&db, key.as_ref(), id, 1, &Map::new(), &mut vec![id.to_owned()], &mut out)?;
         Ok(out)
     }
 
@@ -149,7 +167,7 @@ impl Library {
         Ok(self.compile_parts(id)?.0)
     }
 
-    fn compile_parts(&self, id: &str) -> Result<(Book, Vec<String>)> {
+    fn compile_parts(&self, id: &str) -> Result<(Book, Vec<Origin>)> {
         let note = self.note(id)?;
         if note.locked {
             return Err(Error::Locked);
@@ -166,16 +184,16 @@ impl Library {
             scene_break: text("sceneBreak").unwrap_or_else(|| "* * *".into()),
             sections: Vec::new(),
         };
-        let mut ids = Vec::new();
+        let mut origins = Vec::new();
         let is_book = note.kind == "book";
         let has_text = |doc: &Value| !text::plain(doc).trim().is_empty() || !text::files(doc).is_empty();
         if let Some(doc) = note.content.filter(|c| note.kind == "text" && has_text(c)) {
             book.sections.push(Section { title: (!is_book).then_some(note.title), level: 1, doc });
-            ids.push(id.to_owned());
+            origins.push(Origin { id: id.to_owned(), look: Map::new() });
         }
         let outline = self.outline(id)?;
         let titled = if has_parts(&note.meta, &outline) { 2 } else { 1 };
-        let base = u32::from(!is_book && !ids.is_empty());
+        let base = u32::from(!is_book && !origins.is_empty());
         let locked = outline.iter().filter(|r| r.locked && !r.outside).count();
         if locked > 0 {
             return Err(Error::Locked);
@@ -192,9 +210,9 @@ impl Library {
                 level: (row.depth + base).min(6) as u8,
                 doc,
             });
-            ids.push(row.id);
+            origins.push(Origin { id: row.id, look: row.look });
         }
-        Ok((book, ids))
+        Ok((book, origins))
     }
 
     /// The book as HTML, part by part, for reading it through.
@@ -203,13 +221,13 @@ impl Library {
         id: &str,
         media_url: &dyn Fn(&str, &str) -> Option<String>,
     ) -> Result<(Book, Vec<ReadingPart>)> {
-        let (book, ids) = self.compile_parts(id)?;
+        let (book, origins) = self.compile_parts(id)?;
         let mut footnote = 1;
         let parts = book
             .sections
             .iter()
-            .zip(ids)
-            .map(|(section, id)| {
+            .zip(origins)
+            .map(|(section, Origin { id, look })| {
                 let options = html::HtmlOptions {
                     media_url,
                     note_url: &|_| None,
@@ -228,6 +246,7 @@ impl Library {
                     html: rendered.html,
                     footnotes: rendered.footnotes,
                     words: text::count_doc(&section.doc).words,
+                    look,
                 }
             })
             .collect();
@@ -362,6 +381,39 @@ mod tests {
         assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (Some("Chapter 1"), 2), (None, 3)]);
         lib.set_meta(&id, json!({"parts": false}).as_object().unwrap()).unwrap();
         assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (None, 2), (None, 3)]);
+    }
+
+    #[test]
+    fn tells_which_chapters_are_set_differently() {
+        let lib = library();
+        let id = book(&lib);
+        let look = |id: &str, look: Value| lib.set_meta(id, json!({ "look": look }).as_object().unwrap()).unwrap();
+        look(&id, json!({ "face": "garamond" }));
+        lib.add_text(&id, "One", &["As in the book."]);
+        // A chapter speaks for its scenes only when it says so.
+        let two = lib.add_text(&id, "Two", &["A letter."]);
+        look(&two, json!({ "size": 21, "leading": 1.5, "inside": true }));
+        let scene = lib.add_text(&two, "Scene", &["Its second page."]);
+        look(&scene, json!({ "size": 16 }));
+        let three = lib.add_text(&id, "Three", &["Alone."]);
+        look(&three, json!({ "size": 30 }));
+        lib.add_text(&three, "Scene", &["Usual again."]);
+
+        let (_, parts) = lib.read_through(&id, &|_, _| None).unwrap();
+        let sizes: Vec<_> = parts.iter().map(|p| (p.look.get("size"), p.look.get("leading"))).collect();
+        let (small, large, own, tight) = (json!(16), json!(21), json!(30), json!(1.5));
+        assert_eq!(
+            sizes,
+            [
+                (None, None),
+                (Some(&large), Some(&tight)),
+                (Some(&small), Some(&tight)),
+                (Some(&own), None),
+                (None, None),
+            ]
+        );
+        // What the whole book has is not repeated for each part.
+        assert!(parts.iter().all(|p| !p.look.contains_key("face")));
     }
 
     #[test]

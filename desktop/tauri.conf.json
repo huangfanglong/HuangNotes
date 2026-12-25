@@ -30,7 +30,7 @@
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' data: blob: media: http://media.localhost",
         "media-src": "'self' blob: media: http://media.localhost",
-        "font-src": "'self' data:",
+        "font-src": "'self' data: media: http://media.localhost",
         "connect-src": "'self' data: ipc: http://ipc.localhost media: http://media.localhost",
         "worker-src": "'self' blob:",
         "object-src": "'none'",

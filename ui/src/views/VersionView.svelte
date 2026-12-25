@@ -19,8 +19,8 @@
   import { call } from '../lib/api';
   import NotePicture from '../lib/editor/NotePicture.svelte';
   import StaticDoc from '../lib/editor/StaticDoc.svelte';
+  import { lookStyle } from '../lib/look';
   import type { NoteSession } from '../lib/state/session.svelte';
-  import { settings } from '../lib/state/settings.svelte';
   import { attempt, toasts } from '../lib/state/toasts.svelte';
   import { dateTime } from '../lib/time';
   import type { DiffBlock, DocNode } from '../lib/types';
@@ -99,7 +99,7 @@
 </div>
 
 <div class="page" data-scroller>
-  <div class="manuscript" data-paragraphs={settings.paragraphs(session.chapter)} data-divider={session.chapter ? 'scene' : 'line'}>
+  <div class="manuscript" style={lookStyle(session.look)} data-paragraphs={session.look.paragraphs} data-divider={session.chapter ? 'scene' : 'line'}>
     {#if show === 'text' || !prose}
       {#if doc && prose}<StaticDoc node={doc} />
       {:else if doc && kind !== 'map'}<NotePicture {kind} content={doc} title={session.title} rows={60} />

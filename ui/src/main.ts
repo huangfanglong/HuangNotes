@@ -11,6 +11,7 @@ import '@fontsource/gentium-book-plus/400.css';
 import '@fontsource/gentium-book-plus/400-italic.css';
 import '@fontsource/gentium-book-plus/700.css';
 import '@fontsource/gentium-book-plus/700-italic.css';
+import './styles/letters.css';
 import './styles/tokens.css';
 import './styles/accents.css';
 import './styles/cloth.css';

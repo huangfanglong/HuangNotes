@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { call, mediaUrl } from '../lib/api';
+  import { call, mediaUrl, reason } from '../lib/api';
+  import { lookStyle, RANGES, readLook } from '../lib/look';
+  import type { NoteSession } from '../lib/state/session.svelte';
   import { settings } from '../lib/state/settings.svelte';
-  import { reason } from '../lib/api';
   import { workspace } from '../lib/state/workspace.svelte';
   import type { Reading } from '../lib/types';
   import { ask } from '../lib/ui/dialogs.svelte';
@@ -9,7 +10,8 @@
   import IconButton from '../lib/ui/IconButton.svelte';
   import { reader } from './reader.svelte';
 
-  let { id }: { id: string } = $props();
+  let { session }: { session: NoteSession } = $props();
+  const { id } = $derived(session);
 
   let book = $state.raw<Reading | null>(null);
   let problem = $state('');
@@ -37,6 +39,14 @@
     return all.slice(Math.max(0, first));
   }
 
+  /** Changes the size of the book if it has its own, otherwise that of all texts. */
+  function resize(by: number) {
+    const [min, max] = RANGES.size;
+    const size = Math.max(min, Math.min(max, session.look.size + by));
+    if (session.own.size === undefined) settings.set('size', size);
+    else void session.setLook({ size });
+  }
+
   function aloud() {
     if (reader.on) reader.stop();
     else reader.start(inView(), book?.language ?? 'en');
@@ -44,8 +54,8 @@
 </script>
 
 <div class="tools">
-  <IconButton icon="minus" label="Smaller text" onclick={() => settings.set('size', Math.max(13, settings.all.size - 1))} />
-  <IconButton icon="plus" label="Larger text" onclick={() => settings.set('size', Math.min(32, settings.all.size + 1))} />
+  <IconButton icon="minus" label="Smaller text" onclick={() => resize(-1)} />
+  <IconButton icon="plus" label="Larger text" onclick={() => resize(1)} />
   {#if reader.available}
     <IconButton icon={reader.on ? 'pause' : 'speaker-high'} label={reader.on ? 'Stop reading aloud' : 'Read aloud from here'} on={reader.on} onclick={aloud} />
   {/if}
@@ -64,8 +74,7 @@
       bind:this={text}
       class="manuscript"
       lang={book.language}
-      data-paragraphs={settings.paragraphs(true)}
-      data-justify={settings.all.justify}
+      style={lookStyle(session.look)}
       style:--scene-break="'{book.sceneBreak.replace(/['\\]/g, '\\$&')}'"
     >
       <div class="titlepage">
@@ -75,7 +84,14 @@
         {#if book.author}<p>{book.author}</p>{/if}
       </div>
       {#each book.parts as part, i (`${i} ${part.id}`)}
-        <section data-part={part.id} class={{ chapter: part.title }}>
+        {const look = $derived({ ...session.look, ...readLook(part.look) })}
+        <section
+          data-part={part.id}
+          class={['manuscript', { chapter: part.title }]}
+          style={part.look && lookStyle(look)}
+          data-paragraphs={look.paragraphs}
+          data-justify={look.justify}
+        >
           {#if part.title}
             <svelte:element this={part.level > 1 ? 'h3' : 'h2'} class="heading">
               {part.title}
@@ -211,6 +227,9 @@
     }
     article {
       padding-block: 0;
+    }
+    article,
+    section {
       font-size: 11pt;
       line-height: 1.5;
       color: black;

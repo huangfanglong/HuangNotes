@@ -3,6 +3,7 @@
   import { call, reason } from '../lib/api';
   import TextEditor from '../lib/editor/TextEditor.svelte';
   import { listIcon } from '../lib/icons';
+  import { lookStyle } from '../lib/look';
   import { library } from '../lib/state/library.svelte';
   import type { NoteSession } from '../lib/state/session.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
@@ -124,7 +125,7 @@
   {:else if kind === 'book'}
     <BookView {session} {title} />
   {:else if kind === 'text'}
-    <div class={['page', { holds }]} data-scroller style:--scene-break="'{scene.replace(/['\\]/g, '\\$&')}'">
+    <div class={['page', { holds }]} data-scroller style={lookStyle(session.look)} style:--scene-break="'{scene.replace(/['\\]/g, '\\$&')}'">
       <div class={['head', 'manuscript', { chapter: session.chapter }]}>
         {#if !session.chapter}{@render sign(24)}{/if}
         {@render title()}
@@ -134,6 +135,7 @@
         content={session.content}
         version={session.version}
         readonly={note.trashed}
+        look={session.look}
         inBook={session.chapter}
         {onedit}
         oncount={(count) => {

@@ -4,6 +4,7 @@
 mod commands;
 mod error;
 mod fetch;
+mod fonts;
 pub mod media;
 mod secrets;
 mod syncing;

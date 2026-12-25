@@ -194,6 +194,18 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             return json(added);
         }
 
+        // The fonts of this computer, and those that already travel with notes.
+        "font.list" => {
+            desktop_only(app)?;
+            return json(crate::fonts::list());
+        }
+        "font.take" => {
+            desktop_only(app)?;
+            let name = a.text("name")?;
+            return json(lib.add_font(&name, &crate::fonts::styles(&name))?);
+        }
+        "font.used" => return json(lib.fonts()?),
+
         "convert.markdown" => {
             // Pasted text. Pictures it names stay out unless they are web addresses.
             let (mut doc, media) = huangnotes_doc::markdown::parse(&a.text("text")?);

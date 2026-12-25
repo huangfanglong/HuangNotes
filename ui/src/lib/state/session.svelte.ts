@@ -3,8 +3,10 @@
  * written and takes in what other devices wrote.
  */
 import { CallError, call, reason, today } from '../api';
+import { readLook, type Look, type OwnLook } from '../look';
 import type { Changes, DocNode, Meta, Note, Saved } from '../types';
 import { library } from './library.svelte';
+import { settings } from './settings.svelte';
 import { toasts } from './toasts.svelte';
 
 const QUIET = 700;
@@ -23,6 +25,8 @@ export class NoteSession {
   /** Why the last save failed. It is tried again. */
   failed = $state<string | null>(null);
   missing = $state(false);
+  /** Text settings that are being tried out and not chosen yet. */
+  trying = $state.raw<Partial<Look> | null>(null);
   uses = 0;
 
   content: DocNode = {};
@@ -39,6 +43,29 @@ export class NoteSession {
   get chapter(): boolean {
     if (this.note?.kind !== 'text' || this.meta.include === false) return false;
     return this.note.places.some((path) => path.some((c) => c.kind === 'book') && !path.some((c) => c.outside));
+  }
+
+  /** The note's own text settings. */
+  get own(): OwnLook {
+    return readLook(this.meta.look);
+  }
+
+  /** The note above that decides how this one is set, where it doesn't itself. */
+  get model(): { id: string; title: string } | null {
+    return this.note?.places[0]?.findLast((c) => c.look) ?? null;
+  }
+
+  /** How the text is set now. The nearest note with a say wins. */
+  get look(): Look {
+    const above = (this.note?.places[0] ?? []).map((c) => readLook(c.look));
+    const usual = settings.look(this.chapter || this.note?.kind === 'book');
+    return Object.assign(usual, ...above, this.own, this.trying);
+  }
+
+  /** Changes text settings of the note. One without a value is as usual again. */
+  async setLook(changes: { [K in keyof OwnLook]: OwnLook[K] | undefined }): Promise<void> {
+    const next = Object.entries({ ...this.own, ...changes }).filter(([, value]) => value !== undefined);
+    await this.set({ look: next.length ? Object.fromEntries(next) : null });
   }
 
   async load(): Promise<void> {

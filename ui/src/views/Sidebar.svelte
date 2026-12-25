@@ -1,11 +1,11 @@
 <script lang="ts">
   import { call } from '../lib/api';
-  import { kindsMenu } from '../lib/rowmenu';
+  import { addMenu } from '../lib/rowmenu';
   import { library } from '../lib/state/library.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
   import type { Found } from '../lib/types';
-  import { ask, dialogs } from '../lib/ui/dialogs.svelte';
+  import { dialogs } from '../lib/ui/dialogs.svelte';
   import Icon from '../lib/ui/Icon.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
   import { openMenu } from '../lib/ui/menu.svelte';
@@ -56,20 +56,14 @@
     }
   }
 
-  function add(event: MouseEvent) {
-    openMenu(
-      event.currentTarget as HTMLElement,
-      [
-        ...kindsMenu(shelf, undefined, library.inBook(`${shelf}/`)),
-        'line',
-        { label: 'Import', icon: 'download-simple', run: () => ask.importFiles(shelf) },
-      ],
-      'right',
-    );
+  /** Lines of the tree have a menu of their own, and a field has that of the system. */
+  function oncontextmenu(event: MouseEvent) {
+    if (!(event.target as HTMLElement).closest('input, [data-results]')) openMenu(event, addMenu());
   }
 </script>
 
-<nav aria-label="Library">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<nav aria-label="Library" {oncontextmenu}>
   <div class="top" data-tauri-drag-region>
     <label class="search">
       <Icon name="magnifying-glass" size={16} />
@@ -83,7 +77,7 @@
         {onkeydown}
       />
     </label>
-    <IconButton icon="plus" label="Add" onclick={add} />
+    <IconButton icon="plus" label="Add" onclick={(e) => openMenu(e.currentTarget, addMenu(), 'right')} />
   </div>
 
   {#if top}
