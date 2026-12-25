@@ -66,7 +66,7 @@
   let finding = $state<{ text: string } | null>(null);
   /** Rises with every change of text or selection, for what floats above. */
   let turn = $state(0);
-  let margin = $state<{ kind: 'comment' | 'footnote'; pos: number } | null>(null);
+  let margin = $state<{ kind: 'comment' | 'footnote'; pos: number; id?: string } | null>(null);
   let shown = -1;
   let countTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -146,9 +146,9 @@
           const at = view.state.selection.$from;
           return at.depth === 1 && !at.parent.type.spec.code;
         },
-        handleClickOn: (_view, pos, node, _at, event) => {
+        handleClickOn: (_view, _pos, node, at, event) => {
           if (node.type.name === 'footnote' && !readonly) {
-            margin = { kind: 'footnote', pos };
+            margin = { kind: 'footnote', pos: at };
             return true;
           }
           const link = (event.target as HTMLElement).closest?.('a');
@@ -158,8 +158,8 @@
           return true;
         },
         handleClick: (view, pos, event) => {
-          const inside = (event.target as HTMLElement).closest?.('.comment');
-          margin = inside && view.state.selection.empty ? { kind: 'comment', pos } : null;
+          const id = (event.target as HTMLElement).closest?.<HTMLElement>('.comment')?.dataset.comment;
+          margin = id !== undefined && view.state.selection.empty ? { kind: 'comment', pos, id } : null;
           return false;
         },
       },
@@ -240,17 +240,22 @@
   }
 
   function addFootnote(to: Editor) {
-    to.chain().focus().insertContent({ type: 'footnote', attrs: { text: '' } }).run();
-    const pos = to.state.selection.from - 1;
-    margin = { kind: 'footnote', pos };
+    to.commands.insertContent({ type: 'footnote', attrs: { text: '' } });
+    margin = { kind: 'footnote', pos: to.state.selection.from - 1 };
   }
 
   function addComment() {
-    if (!editor || editor.state.selection.empty) return;
-    const { from } = editor.state.selection;
-    const key = crypto.randomUUID().slice(0, 8);
-    editor.chain().focus().setComment({ id: key, text: '', at: Date.now() }).run();
-    margin = { kind: 'comment', pos: from };
+    if (!editor || !inText) return;
+    const { from, to } = editor.state.selection;
+    // The selection may begin at the very end of the paragraph before.
+    let pos = to;
+    editor.state.doc.nodesBetween(from, to, (node, at) => {
+      if (node.isText) pos = Math.min(pos, Math.max(from, at));
+    });
+    const id = crypto.randomUUID().slice(0, 8);
+    // The caret goes behind the words. Still selected, they would give way to what is typed next.
+    editor.chain().setComment({ id, text: '', at: Date.now() }).setTextSelection(to).run();
+    margin = { kind: 'comment', pos, id };
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -313,7 +318,11 @@
       {#if inFigure}<FigureBar {editor} {turn} />{/if}
       {#if editor.isActive('table')}<TableBar {editor} {turn} />{/if}
       {#if inText && !inFigure && !finding}<FormatBar {editor} {turn} oncomment={addComment} />{/if}
-      {#if margin}<MarginNote {editor} {turn} kind={margin.kind} pos={margin.pos} onclose={() => (margin = null)} />{/if}
+      <!-- Another comment or footnote gets a window of its own. -->
+      {#key margin}
+        {const at = untrack(() => margin)}
+        {#if at}<MarginNote {editor} {turn} {...at} onclose={() => (margin = null)} />{/if}
+      {/key}
       <SuggestList />
     {/if}
     <NotePeek {root} onfollow={follow} />

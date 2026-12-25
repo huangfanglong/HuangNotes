@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Editor } from '@tiptap/core';
+  import type { Mark } from '@tiptap/pm/model';
   import { untrack } from 'svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { floatBy } from './float';
@@ -9,65 +10,88 @@
     turn: number;
     kind: 'comment' | 'footnote';
     pos: number;
+    /** Of the comment. The same words can have more than one. */
+    id?: string;
     onclose: () => void;
   }
-  let { editor, turn, kind, pos, onclose }: Props = $props();
+  let { editor, turn, kind, pos, id, onclose }: Props = $props();
 
-  function read(): { id: string; text: string } | null {
+  const its = (mark: Mark) => mark.type.name === 'comment' && mark.attrs.id === id;
+
+  /** What the text holds, or null once it is gone from there. */
+  function read(): string | null {
+    const { doc } = editor.state;
+    if (pos > doc.content.size) return null;
     if (kind === 'footnote') {
-      const node = editor.state.doc.nodeAt(pos);
-      return node?.type.name === 'footnote' ? { id: '', text: node.attrs.text } : null;
+      const node = doc.nodeAt(pos);
+      return node?.type.name === 'footnote' ? node.attrs.text : null;
     }
-    const at = editor.state.doc.resolve(pos);
-    const mark = [...(at.nodeAfter?.marks ?? []), ...(at.nodeBefore?.marks ?? [])].find((m) => m.type.name === 'comment');
-    return mark ? { id: mark.attrs.id, text: mark.attrs.text } : null;
+    const { nodeBefore, nodeAfter } = doc.resolve(pos);
+    return [...(nodeAfter?.marks ?? []), ...(nodeBefore?.marks ?? [])].find(its)?.attrs.text ?? null;
   }
 
-  let text = $state(untrack(() => read()?.text ?? ''));
-  const id = untrack(() => read()?.id ?? '');
+  const before = untrack(read) ?? '';
+  let text = $state(before);
+  let removed = false;
+  /** Marks the changes made here. The history takes those with the same mark back in one step. */
+  const composition = {};
 
   $effect(() => {
     void turn;
-    if (!read()) onclose();
+    if (read() === null) onclose();
   });
+
+  /** Words with a comment may have been clicked to change the words, so the caret stays there. */
+  function begin(field: HTMLTextAreaElement) {
+    if (kind === 'comment' && before) return;
+    field.focus();
+    field.setSelectionRange(before.length, before.length);
+  }
 
   function save() {
     const { state } = editor;
     const tr = state.tr;
     if (kind === 'footnote') {
-      if (state.doc.nodeAt(pos)?.type.name !== 'footnote') return;
+      if (read() === null) return;
       tr.setNodeMarkup(pos, undefined, { text: text.trim() });
     } else {
       state.doc.descendants((node, at) => {
-        const mark = node.marks.find((m) => m.type.name === 'comment' && m.attrs.id === id);
+        const mark = node.marks.find(its);
         if (!mark) return;
         tr.removeMark(at, at + node.nodeSize, mark);
         tr.addMark(at, at + node.nodeSize, mark.type.create({ ...mark.attrs, text: text.trim() }));
       });
     }
-    editor.view.dispatch(tr);
+    editor.view.dispatch(tr.setMeta('composition', composition));
   }
 
   function remove() {
-    if (kind === 'footnote') editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run();
-    else editor.chain().focus().removeComment(id).run();
+    // A field that is taken away says once more that it lost the focus. By then
+    // something else may be in this place.
+    if (removed || editor.isDestroyed) return;
+    removed = true;
+    if (kind === 'comment') editor.commands.removeComment(id!);
+    else if (read() !== null) editor.commands.deleteRange({ from: pos, to: pos + 1 });
     onclose();
   }
 
-  function finish() {
-    if (editor.isDestroyed) return;
-    // Left empty, it was a slip.
-    if (!text.trim()) remove();
-    else save();
+  function back() {
+    onclose();
+    editor.commands.focus();
+  }
+
+  function onblur({ currentTarget }: FocusEvent) {
+    // Left empty, it was a slip. If the whole window lost the focus, the writer
+    // is only looking something up.
+    if (!text.trim() && document.activeElement !== currentTarget) remove();
   }
 
   function onkeydown(event: KeyboardEvent) {
     event.stopPropagation();
     if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
       event.preventDefault();
-      finish();
-      onclose();
-      editor.commands.focus();
+      if (!text.trim()) remove();
+      back();
     }
   }
 
@@ -75,19 +99,19 @@
 </script>
 
 <div class="note" role="dialog" aria-label={kind === 'comment' ? 'Comment' : 'Footnote'} {@attach floatBy(anchor, 'below')}>
-  <!-- svelte-ignore a11y_autofocus -->
   <textarea
     bind:value={text}
-    autofocus
     rows="3"
     aria-label={kind === 'comment' ? 'Comment' : 'Footnote'}
     placeholder={kind === 'comment' ? 'A note to yourself. It is never printed.' : 'Text of the footnote'}
+    oninput={save}
     {onkeydown}
-    onblur={finish}
+    {onblur}
+    {@attach begin}
   ></textarea>
   <div class="row">
     <span class="quiet">{kind === 'comment' ? 'Comment' : 'Footnote'}</span>
-    <IconButton icon="trash" size={16} label={kind === 'comment' ? 'Remove comment' : 'Remove footnote'} onmousedown={(e) => e.preventDefault()} onclick={remove} />
+    <IconButton icon="trash" size={16} label={kind === 'comment' ? 'Remove comment' : 'Remove footnote'} onmousedown={(e) => e.preventDefault()} onclick={() => { remove(); back(); }} />
   </div>
 </div>
 
