@@ -31,8 +31,9 @@ npm run desktop:build    # make an installer in target/release/bundle
 - Notes open in tabs, which come back at the next start. Ctrl+click or the middle
   button opens one behind, Ctrl+T, Ctrl+W and Ctrl+Tab work as in a browser. The
   menu of a note also opens it beside the one that is there.
-- Settings, Text says how texts look: typeface, size, spacing and the width of a
-  line. The button Aa above a note sets that note alone, or a whole book.
+- Settings, Text says how texts look: typeface, size, spacing and the page width,
+  up to the whole window. The button Aa above a note sets that note alone, or a
+  whole book.
 - The list of typefaces has seven that come with the app and all fonts of the
   computer. A font you choose is stored with your notes and syncs with them, so
   devices without it show it as well. Fonts whose maker forbids copies stay where

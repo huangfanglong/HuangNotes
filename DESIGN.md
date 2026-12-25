@@ -57,9 +57,11 @@ takes on the colour of the open book, and a first page that is a shelf of books.
 - Interface: Archivo, 12 to 32 pixels in steps of about 1.14. Weight 400 for
   text, 560 for controls, 640 for headings.
 - Texts: Literata at 19 pixels, 1.7 lines, 66 characters. Six other faces and
-  every font of the computer, the size, the spacing and the width can be chosen,
-  for all notes or for one. Paragraphs have space between them; in a book their
-  first line is indented instead.
+  every font of the computer, the size, the spacing and the page width can be
+  chosen, for all notes or for one. Paragraphs have space between them; in a book
+  their first line is indented instead.
+- A page can be as wide as the window. Then 28 to 64 pixels stay free at both
+  sides, which is room for the icon beside the title.
 - Fonts look about equally large at the same size: half of the difference between
   their x-height and Literata's is evened out. Letters that a font lacks come from
   Literata, or from Archivo where the font has no serifs.

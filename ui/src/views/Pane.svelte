@@ -114,7 +114,7 @@
       </nav>
       <div class="tools">
         {#if sets && session}
-          <IconButton icon="text-aa" label="Typeface, size and spacing" popovertarget="text-{pane.number}" />
+          <IconButton icon="text-aa" label="Typeface, size and page width" popovertarget="text-{pane.number}" />
           <TextPanel {session} pane={pane.number} front={tab === workspace.tab} sample={note?.kind === 'book' && view.name === 'note'} />
         {/if}
         {#if view.name === 'note' && note}

@@ -33,8 +33,8 @@ export interface Settings {
   /** Size of the manuscript in pixels. */
   size: number;
   leading: number;
-  /** Characters in a line. */
-  measure: number;
+  /** Characters in a line, or `full`. */
+  measure: Look['measure'];
   /** Where the first line of a paragraph is indented. Elsewhere there is space between paragraphs. */
   indent: 'books' | 'everywhere' | 'nowhere';
   justify: boolean;

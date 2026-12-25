@@ -55,7 +55,7 @@
   {#if open}
     <h2>{book ? 'Texts in this book' : 'Text of this note'}</h2>
     {#if sample}<Sample look={session.look} short />{/if}
-    <LookFields look={session.look} {own} ontry={(part) => (session.trying = part)} onset={(part) => session.setLook(part)} />
+    <LookFields look={session.look} {own} drawing={sample} ontry={(part) => (session.trying = part)} onset={(part) => session.setLook(part)} />
     {#if holds && !book}
       <Toggle checked={own.inside ?? false} label="Also for the notes inside" onchange={(inside) => session.setLook({ inside: inside || undefined })} />
     {/if}

@@ -102,9 +102,9 @@ export const actions = {
   connections: { label: 'Show connections', icon: 'graph', words: 'map graph relations links', when: onNote, run: () => workspace.show({ name: 'graph', id: workspace.noteId! }) },
   keep: { label: 'Keep a version', icon: 'clock-counter-clockwise', shortcut: 'Mod+S', words: 'save history snapshot', when: onNote, run: keepVersion },
   text: {
-    label: 'Typeface, size and spacing of this note',
+    label: 'Typeface, size and page width of this note',
     icon: 'text-aa',
-    words: 'font text look width lines paragraphs',
+    words: 'font text look wide full lines spacing paragraphs',
     when: () => !workspace.focus && (onText() || (onNote() && sessions.get(workspace.noteId!)?.note?.kind === 'book')),
     // The list this was chosen from closes first.
     run: () => requestAnimationFrame(() => document.getElementById(`text-${workspace.pane.number}`)?.showPopover()),

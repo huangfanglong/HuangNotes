@@ -3,7 +3,9 @@
  * editor marks figures with data attributes, the core's HTML with classes.
  */
 .manuscript {
-  --gutter: max(28px, (100cqw - var(--column)) / 2);
+  /* What stays free at both sides, however wide the text is. A note's icon fits in it. */
+  --edge: clamp(28px, 5cqw, 64px);
+  --gutter: max(var(--edge), (100cqw - var(--column)) / 2);
   --column: calc(var(--measure, 66) * 0.468em);
 
   font-family: var(--face, 'Literata Variable'), var(--cjk-serif), serif;

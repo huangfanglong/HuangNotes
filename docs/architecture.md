@@ -92,7 +92,8 @@ describes every table.
 - **Protected notes** are encrypted with a random key, which is locked with the
   password (Argon2id, XChaCha20-Poly1305). They stay out of the index.
 - **Text settings.** The settings hold the defaults. A note's own are its property
-  `look`, any of `face`, `size`, `leading`, `measure`, `paragraphs` and `justify`.
+  `look`, any of `face`, `size`, `leading`, `measure` (characters in a line, or
+  `full`), `paragraphs` and `justify`.
   What a note leaves open comes from the nearest note above it whose `look` goes
   for the notes inside: a book's always does, any other's with `inside`. The core
   hands these down with the path to a note (`Crumb.look`), the interface puts them

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from './types';
 
@@ -5,7 +6,7 @@ const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), call: core.call }));
 
 import { faceCss, fonts, readFace, sameFace, type OwnFace } from './faces';
-import { lookStyle, readLook } from './look';
+import { lookStyle, readLook, share, widest, type Look } from './look';
 import { NoteSession } from './state/session.svelte';
 import { settings } from './state/settings.svelte';
 
@@ -79,12 +80,39 @@ describe('text settings', () => {
   it('keep to their limits, whatever another device sends', () => {
     expect(readLook({ size: 900, leading: 0, measure: '66', justify: 'yes', paragraphs: 'none', face: 'x', inside: true })).toEqual({ size: 32, leading: 1.3, inside: true });
     expect(readLook(null)).toEqual({});
+    expect([5, 120, 9999, 'full', 'wide', NaN].map((measure) => readLook({ measure }).measure)).toEqual([45, 120, 1000, 'full', undefined, undefined]);
   });
 
   it('become styles', () => {
     expect(lookStyle({ face: 'garamond', size: 20, leading: 1.5, measure: 60, paragraphs: 'space', justify: false })).toBe(
       "--face: 'EB Garamond Variable'; --text-size: 22.4px; --leading: 1.5; --measure: 60",
     );
+  });
+});
+
+describe('the page width', () => {
+  const look = (more: Partial<Look> = {}): Look => ({ face: 'literata', size: 20, leading: 1.7, measure: 66, paragraphs: 'space', justify: false, ...more });
+
+  it('ends at the edges of the page', () => {
+    // 1000 pixels less 50 at both sides, and letters of 9.36.
+    expect(widest(1000, look())).toBe(96);
+    expect(widest(1000, look({ size: 32 }))).toBe(60);
+    // On a large page the edges stop growing, on a small one they stay.
+    expect([widest(2400, look()), widest(400, look())]).toEqual([242, 36]);
+  });
+
+  it('is drawn as the part of the page that the text takes', () => {
+    expect(share(1000, look())).toBeCloseTo(0.618, 3);
+    expect(share(2000, look())).toBeCloseTo(0.309, 3);
+    expect([share(1000, look({ measure: 'full' })), share(1000, look({ measure: 500 }))]).toEqual([0.9, 0.9]);
+  });
+
+  it('goes by the same numbers as the styles', () => {
+    const css = readFileSync(new URL('../styles/manuscript.css', import.meta.url), 'utf8');
+    expect(css).toContain('--edge: clamp(28px, 5cqw, 64px);');
+    expect(css).toContain('--gutter: max(var(--edge), (100cqw - var(--column)) / 2);');
+    expect(css).toContain('--column: calc(var(--measure, 66) * 0.468em);');
+    expect(lookStyle(look({ measure: 'full' }))).toContain('--measure: 9999');
   });
 });
 

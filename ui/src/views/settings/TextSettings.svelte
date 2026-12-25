@@ -30,7 +30,7 @@
 
 <div class="rows">
   <Sample {look} />
-  <LookFields {look} ontry={(part) => (trying = part)} onset={set}>
+  <LookFields {look} drawing ontry={(part) => (trying = part)} onset={set}>
     {#snippet paragraphs()}
       <Field label="Paragraphs">
         <select value={all.indent} onchange={(e) => settings.set('indent', e.currentTarget.value as Settings['indent'])}>
@@ -42,8 +42,8 @@
     {/snippet}
   </LookFields>
   <p class="prose">
-    The typeface goes along to your other devices. Size and spacing stay with this one, because screens differ. A single note or a
-    book can be set differently with the button Aa above it.
+    The typeface goes along to your other devices. Size, spacing and page width stay with this one, because screens differ. A single
+    note or a book can be set differently with the button Aa above it.
   </p>
 
   <h2>While typing</h2>
