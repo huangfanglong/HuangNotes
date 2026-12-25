@@ -34,5 +34,15 @@ export default defineConfig({
       onwarn: (warning, report) => warning.code === 'MODULE_LEVEL_DIRECTIVE' || report(warning),
     },
   },
-  test: { include: ['src/**/*.test.ts'] },
+  test: {
+    projects: [
+      { extends: true, test: { name: 'logic', include: ['src/**/*.test.ts'], exclude: ['src/**/*.page.test.ts'] } },
+      // These open a page of the interface. That takes a document, and Svelte as browsers get it.
+      {
+        extends: true,
+        resolve: { conditions: ['browser'] },
+        test: { name: 'pages', include: ['src/**/*.page.test.ts'], environment: 'happy-dom' },
+      },
+    ],
+  },
 });
