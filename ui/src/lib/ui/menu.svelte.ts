@@ -1,4 +1,5 @@
 /** Opens a menu at a control or at the pointer. MenuHost draws it. */
+import { hideTip } from './tip.svelte';
 
 export interface MenuItem {
   label: string;
@@ -42,4 +43,6 @@ export function closeMenu(): void {
   if (!menu.open) return;
   menu.open = false;
   menu.focus?.focus?.();
+  // The button that gets the focus back was understood already.
+  hideTip();
 }

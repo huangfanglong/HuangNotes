@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { exportNote } from '../../lib/api';
+  import { library } from '../../lib/state/library.svelte';
   import { sessions } from '../../lib/state/session.svelte';
   import { attempt, toasts } from '../../lib/state/toasts.svelte';
   import { workspace } from '../../lib/state/workspace.svelte';
@@ -8,15 +10,18 @@
   let { id, onclose }: { id: string; onclose: () => void } = $props();
   let busy = $state<string | null>(null);
 
+  const book = untrack(() => (sessions.get(id)?.note ?? library.find(id))?.kind === 'book');
+  const EPUB = ['epub', 'E-book', 'EPUB with cover, pictures, animations and video. For readers, shops and phones.'];
   const FORMATS = [
-    ['epub', 'E-book', 'EPUB with cover, pictures, animations and video. For readers, shops and phones.'],
-    ['docx', 'Word', 'Laid out like a printed book.'],
-    ['manuscript', 'Word, for submission', 'Double spaced, with a header on every page, the way agents and publishers ask for it.'],
+    ...(book ? [EPUB] : []),
+    ['docx', 'Word', book ? 'Laid out like a printed book.' : 'A document to edit or to send.'],
+    ...(book ? [['manuscript', 'Word, for submission', 'Double spaced, with a header on every page, the way agents and publishers ask for it.']] : []),
     ['pdf', 'PDF or paper', 'Opens the reading view, from where you print or save a PDF.'],
     ['html', 'Web page', 'One file with everything in it.'],
     ['markdown', 'Markdown', 'Plain files that any editor opens, with a folder for the pictures.'],
     ['text', 'Plain text', 'Only the words.'],
-  ] as const;
+    ...(book ? [] : [EPUB]),
+  ] as [format: string, name: string, text: string][];
 
   async function run(format: string) {
     busy = format;

@@ -19,8 +19,8 @@ const tokens = read('../../ui/src/styles/tokens.css');
 const accents = read('../../ui/src/styles/accents.css');
 
 it('has the colours and sizes of HuangNotes', () => {
-  const day = { ...values(tokens, '\n:root {'), ...values(accents, "\n[data-accent='pine'] {") };
-  const night = { ...values(tokens, "\n:root[data-theme='dark'] {"), ...values(accents, "\n[data-theme='dark'] [data-accent='pine'] {") };
+  const day = { ...values(tokens, '\n:root {'), ...values(tokens, "\n[data-theme='light'] {"), ...values(accents, "\n[data-accent='pine'] {") };
+  const night = { ...values(tokens, "\n[data-theme='dark'] {"), ...values(accents, "\n[data-theme='dark'] [data-accent='pine'] {") };
   // The greys of the app take their hue from its accent.
   const hue = day['--h'] ?? '';
   for (const colors of [day, night]) {

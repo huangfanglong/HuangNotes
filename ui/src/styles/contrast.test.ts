@@ -35,8 +35,8 @@ const cloths = read('./cloth.css');
 const names = (css: string, kind: string) => [...css.matchAll(new RegExp(`^\\[data-${kind}='(\\w+)'\\] \\{`, 'gm'))].map((m) => m[1]!);
 
 const themes = [
-  { theme: 'light', rules: [':root'], prefix: '' },
-  { theme: 'dark', rules: [':root', ":root[data-theme='dark']"], prefix: "[data-theme='dark'] " },
+  { theme: 'light', rules: ["[data-theme='light']"], prefix: '' },
+  { theme: 'dark', rules: ["[data-theme='light']", "[data-theme='dark']"], prefix: "[data-theme='dark'] " },
 ];
 
 describe.each(themes)('$theme theme', ({ rules, prefix }) => {
@@ -60,6 +60,7 @@ describe.each(themes)('$theme theme', ({ rules, prefix }) => {
     for (const ink of ['--ink-2', '--accent']) readable(ink, '--tint');
     for (const kind of ['good', 'bad']) readable(`--${kind}`, `--${kind}-tint`);
     for (const ground of ['--solid', '--solid-over']) readable('--solid-ink', ground);
+    readable('--leave-ink', '--leave');
   });
 
   it.each(names(cloths, 'cloth'))('a cover in %s is readable', (name) => {

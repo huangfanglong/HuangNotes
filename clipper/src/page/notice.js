@@ -26,7 +26,7 @@ export function notice(text, kind) {
   host.style.cssText = 'all: initial; position: fixed; top: 16px; right: 16px; z-index: 2147483647;';
   const panel = document.createElement('div');
   panel.style.cssText = `box-sizing: border-box; max-width: min(340px, calc(100vw - 32px)); padding: 10px 14px;
-    border: 1px solid ${colors.line}; border-radius: 4px; background: ${colors.page};
+    border: 1px solid ${colors.line}; border-radius: 10px; background: ${colors.page};
     color: ${kind === 'bad' ? colors.bad : colors.ink}; box-shadow: 0 8px 28px -6px rgb(0 0 0 / 0.35);
     font: 14px/1.45 'Segoe UI', system-ui, sans-serif; overflow-wrap: anywhere;`;
   panel.setAttribute('role', kind === 'bad' ? 'alert' : 'status');
@@ -36,7 +36,7 @@ export function notice(text, kind) {
     close.type = 'button';
     close.textContent = 'Close';
     close.style.cssText = `display: block; margin: 8px 0 0; padding: 4px 12px; border: 1px solid ${colors.line};
-      border-radius: 4px; background: ${colors.page}; color: ${colors.ink}; font: inherit;`;
+      border-radius: 6px; background: ${colors.page}; color: ${colors.ink}; font: inherit;`;
     close.addEventListener('click', dismiss);
     panel.append(close);
   }

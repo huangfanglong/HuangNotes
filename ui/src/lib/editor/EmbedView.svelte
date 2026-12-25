@@ -1,6 +1,6 @@
 <script lang="ts">
   import { call } from '../api';
-  import { noteIcon } from '../icons';
+  import { listIcon } from '../icons';
   import { library } from '../state/library.svelte';
   import { workspace } from '../state/workspace.svelte';
   import type { Note } from '../types';
@@ -28,8 +28,8 @@
 {#if gone}
   <p class="gone">The note that was shown here is gone.</p>
 {:else if note}
-  <button type="button" class="head" onclick={(e) => workspace.open(id, { beside: !e.altKey })}>
-    <Icon name={noteIcon({ kind: note.kind, icon: note.meta.icon }) ?? 'file-text'} size={16} />
+  <button type="button" class="head" onclick={(e) => workspace.open(id, { where: e.altKey ? 'here' : 'beside' })}>
+    <Icon name={listIcon({ kind: note.kind, icon: note.meta.icon })} size={16} />
     <span>{note.locked ? 'Protected note' : note.title || 'Untitled'}</span>
     <Icon name="arrow-square-out" size={14} />
   </button>

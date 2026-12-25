@@ -15,6 +15,18 @@ the self-hosted server run the same core and show the same interface.
 | `ui` | Interface. |
 | `clipper` | Browser extension. |
 
+## The desktop window
+
+The interface draws the strip at the top, so the window has no title bar on
+Windows and Linux (`tauri.conf.json`; `tauri.macos.conf.json` leaves a Mac its
+own). Empty parts of the strip carry `data-tauri-drag-region`. On Windows
+WebView2 makes a native caption of them, with everything that belongs to one:
+moving, a double click for the full size, the window's menu, snapping to an edge.
+
+Windows 11 offers its layouts only over a button that it knows. So
+`desktop/src/frame.rs` lays an empty window over the one on the page, which
+answers for it and tells the page what the pointer does there.
+
 ## Document format
 
 Text notes store ProseMirror JSON. The core keeps nodes it doesn't know and

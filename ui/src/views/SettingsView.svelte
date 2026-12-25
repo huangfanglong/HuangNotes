@@ -8,13 +8,13 @@
   import ProtectionSettings from './settings/ProtectionSettings.svelte';
   import ShortcutSettings from './settings/ShortcutSettings.svelte';
   import SyncSettings from './settings/SyncSettings.svelte';
-  import WritingSettings from './settings/WritingSettings.svelte';
+  import TextSettings from './settings/TextSettings.svelte';
 
   let { section }: { section?: string } = $props();
 
   const sections = [
-    { id: 'writing', label: 'Writing', view: WritingSettings },
     { id: 'appearance', label: 'Appearance', view: AppearanceSettings },
+    { id: 'text', label: 'Text', view: TextSettings },
     { id: 'sync', label: 'Sync', view: SyncSettings },
     { id: 'protection', label: 'Protected notes', view: ProtectionSettings },
     { id: 'clipper', label: 'Web clipper', view: ClipperSettings },
@@ -22,7 +22,7 @@
     { id: 'library', label: 'Library and backups', view: LibrarySettings },
     { id: 'shortcuts', label: 'Shortcuts', view: ShortcutSettings },
   ];
-  let now = $state(untrack(() => section) ?? 'writing');
+  let now = $state(untrack(() => section) ?? 'appearance');
   $effect(() => {
     if (section) now = section;
   });

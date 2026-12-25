@@ -14,7 +14,7 @@
 </script>
 
 <div class="rows">
-  <div class="sample manuscript" data-paragraphs={all.paragraphs} data-justify={all.justify} lang="en">
+  <div class="sample manuscript" data-paragraphs={settings.paragraphs(false)} data-justify={all.justify} lang="en">
     <p>The ferry left without her. She stood on the wet boards and counted the lamps along the far shore, eleven, twelve, until the fog took them one by one.</p>
     <p>“You could have waited,” she told the water. Đêm ấy trời đổ mưa. 雨下了一夜。</p>
   </div>
@@ -40,9 +40,10 @@
     <output class="numeral">{all.measure}</output>
   </label>
   <Field label="Paragraphs">
-    <select value={all.paragraphs} onchange={(e) => settings.set('paragraphs', e.currentTarget.value as Settings['paragraphs'])}>
-      <option value="indent">First line indented, as in a book</option>
-      <option value="space">Space between them</option>
+    <select value={all.indent} onchange={(e) => settings.set('indent', e.currentTarget.value as Settings['indent'])}>
+      <option value="books">Space between them, indented in books</option>
+      <option value="nowhere">Space between them everywhere</option>
+      <option value="everywhere">First line indented everywhere</option>
     </select>
   </Field>
   <Toggle checked={all.justify} label="Straight right edge" onchange={(on) => settings.set('justify', on)} />
@@ -58,8 +59,8 @@
   <Toggle checked={all.dim} label="Dim everything but this paragraph" onchange={(on) => settings.set('dim', on)} />
   <Toggle
     checked={all.typewriter}
-    label="Hold the line in place"
-    help="The page moves, the line you write stays at one height. Always on when only the page is shown."
+    label="Typewriter scrolling"
+    help="The page moves, the line you write stays at one height. Always on in focus mode."
     onchange={(on) => settings.set('typewriter', on)}
   />
   <Field label="Words a day" help="Shown next to today's count. Leave it empty for no goal.">

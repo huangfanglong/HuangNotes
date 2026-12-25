@@ -5,7 +5,7 @@
   import Icon from './Icon.svelte';
 </script>
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" aria-live="polite" data-over>
   {#each toasts.list as toast (toast.id)}
     <div class={['toast', { bad: toast.bad }]} role={toast.bad ? 'alert' : 'status'} animate:flip={{ duration: 180 }} in:fly={{ y: 10, duration: 180 }}>
       {#if toast.bad}<Icon name="warning" />{/if}

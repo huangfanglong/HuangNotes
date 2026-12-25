@@ -22,6 +22,8 @@ export interface Crumb {
   id: string;
   title: string;
   kind: Kind;
+  hasChildren: boolean;
+  icon: string | null;
   color: string | null;
   /** Kept out of the manuscript, together with everything below it. */
   outside: boolean;
@@ -137,6 +139,8 @@ export interface Found {
   id: string;
   title: string;
   kind: Kind;
+  hasChildren: boolean;
+  icon: string | null;
   words: number;
   editedAt: number;
   path: Crumb[];
@@ -147,6 +151,8 @@ export interface Backlink {
   id: string;
   title: string;
   kind: Kind;
+  hasChildren: boolean;
+  icon: string | null;
   path: Crumb[];
   excerpt: Piece[];
 }

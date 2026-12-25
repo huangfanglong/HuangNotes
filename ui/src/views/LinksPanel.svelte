@@ -1,10 +1,10 @@
 <script lang="ts">
   import { call } from '../lib/api';
-  import { noteIcon } from '../lib/icons';
+  import { listIcon } from '../lib/icons';
   import { library } from '../lib/state/library.svelte';
   import type { NoteSession } from '../lib/state/session.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
-  import { workspace } from '../lib/state/workspace.svelte';
+  import { where, workspace } from '../lib/state/workspace.svelte';
   import type { Backlink, Connections, Relation } from '../lib/types';
   import { askText } from '../lib/ui/ask.svelte';
   import Button from '../lib/ui/Button.svelte';
@@ -59,9 +59,9 @@
 
 {#snippet item(note: Backlink)}
   {const word = $derived(note.excerpt.find((p) => p.hit)?.text)}
-  <button type="button" class="note" onclick={(e) => workspace.open(note.id, { beside: e.ctrlKey || e.metaKey, jump: word })}>
+  <button type="button" class="note" onclick={(e) => workspace.open(note.id, { where: where(e), jump: word })}>
     <span class="title">
-      <Icon name={noteIcon(note) ?? 'file-text'} size={15} />
+      <Icon name={listIcon(note)} size={15} />
       {note.title || 'Protected note'}
     </span>
     {#if note.excerpt.length}
@@ -100,7 +100,7 @@
           <!-- Reads as a sentence from either end: travels with Tuấn; Tuấn owes money to. -->
           <p>
             {#if relation.outgoing}<span class="how">{relation.label || 'related to'}</span>{/if}
-            <button type="button" onclick={(e) => workspace.open(relation.note.id, { beside: e.ctrlKey || e.metaKey })}>
+            <button type="button" onclick={(e) => workspace.open(relation.note.id, { where: where(e) })}>
               {relation.note.title || 'Protected note'}
             </button>
             {#if !relation.outgoing}<span class="how">{relation.label || 'is related to this'}</span>{/if}

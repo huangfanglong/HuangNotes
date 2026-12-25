@@ -1,10 +1,11 @@
 # HuangNotes
 
-A writing program for novels, with room beside each book for people, places,
-research and clippings. It runs as a desktop app and, if you want, on your own
-server. Devices sync through your own Telegram account, Proton Mail, a
-HuangNotes server or a shared folder. Everything is encrypted before it leaves
-a device.
+Notes in a tree, for collections of any size. Any note can hold other notes and
+be in several places at once. Besides texts there are spreadsheets, mind maps,
+sketches and relation maps, and books for writing novels. It runs as a desktop
+app and, if you want, on your own server. Devices sync through your own Telegram
+account, Proton Mail, a HuangNotes server or a shared folder. Everything is
+encrypted before it leaves a device.
 
 ## Run it
 
@@ -18,23 +19,34 @@ npm run desktop          # start the app from source
 npm run desktop:build    # make an installer in target/release/bundle
 ```
 
-## Write
+## Notes
+
+- The bar at the left makes a new note, searches, goes to a note by its title and
+  lists the recent ones. Below are sync, dark or light, trash and settings.
+- A note that holds others lists them below its text. "Also show it in" in its
+  menu puts it in a second place, "Show only this branch" narrows the tree to it.
+- Notes open in tabs, which come back at the next start. Ctrl+click or the middle
+  button opens one behind, Ctrl+T, Ctrl+W and Ctrl+Tab work as in a browser. The
+  menu of a note also opens it beside the one that is there.
+- In a text, `/` inserts a picture, video, list, table, footnote, sheet, mind map
+  or sketch. `@` links another note. Markdown works while typing and pasting.
+  Settings, Shortcuts lists the rest.
+- A version is kept every ten minutes of writing, before every large cut and
+  whenever you press Ctrl+S. The side panel's History compares and restores.
+- Import reads Word, EPUB, Markdown, HTML and plain text, and folders of them.
+  Export writes the same and, for a spreadsheet, CSV, for a mind map, SVG. For
+  PDF, print from the reading view.
+
+## Books
 
 - A book is a note whose children, in the order of the tree, are its chapters.
   Chapters can hold scenes, and parts can hold chapters.
 - Notes marked "Keep out of the manuscript" (people, places, research) stay in
   the book's tree but out of its word count and its exports.
-- In a text, `/` inserts a scene break, picture, video, table, footnote, sheet,
-  mind map or sketch. `@` links another note. Markdown works while typing and
-  pasting. Settings, Shortcuts lists the rest.
-- The strip above the page is the whole manuscript: a piece for each chapter, as
+- The strip above a chapter is the whole manuscript: a piece for each chapter, as
   long as the chapter, darker the more finished it is.
-- A version is kept every ten minutes of writing, before every large cut and
-  whenever you press Ctrl+S. The side panel's History compares and restores.
-- Export makes EPUB, Word (as a book or in submission format), HTML, Markdown
-  and plain text. For PDF, print from the reading view. A spreadsheet becomes
-  CSV, a mind map SVG.
-- Import reads Word, EPUB, Markdown, HTML and plain text, and folders of them.
+- A book can also be exported as Word in the format that agents and publishers
+  ask for.
 
 ## Sync
 

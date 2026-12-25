@@ -36,12 +36,14 @@ pub struct Row {
     pub words: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Crumb {
     pub id: String,
     pub title: String,
     pub kind: String,
+    pub has_children: bool,
+    pub icon: Option<String>,
     pub color: Option<String>,
     /// Kept out of the manuscript, which goes for everything below it.
     pub outside: bool,
@@ -111,6 +113,8 @@ struct RowMeta {
 }
 
 const LIVE: &str = "n.trashed_at IS NULL AND n.purged = 0";
+const HAS_CHILDREN: &str = "EXISTS(SELECT 1 FROM branches c JOIN notes k ON k.id = c.note_id
+     WHERE c.parent_id = n.id AND c.deleted = 0 AND k.trashed_at IS NULL AND k.purged = 0)";
 
 /// The title to show, and whether it is hidden.
 pub(crate) fn open_title(key: Option<&Keyring>, id: &str, title: String, sealed: Option<Vec<u8>>) -> (String, bool) {
@@ -123,9 +127,7 @@ pub(crate) fn open_title(key: Option<&Keyring>, id: &str, title: String, sealed:
 
 pub(crate) fn children(db: &Connection, key: Option<&Keyring>, parent: &str) -> Result<Vec<Row>> {
     let mut query = db.prepare_cached(&format!(
-        "SELECT n.id, n.title, n.kind, n.meta, n.words, n.protected, n.sealed_title,
-           EXISTS(SELECT 1 FROM branches c JOIN notes k ON k.id = c.note_id
-                  WHERE c.parent_id = n.id AND c.deleted = 0 AND k.trashed_at IS NULL AND k.purged = 0),
+        "SELECT n.id, n.title, n.kind, n.meta, n.words, n.protected, n.sealed_title, {HAS_CHILDREN},
            (SELECT COUNT(*) FROM branches p JOIN notes q ON q.id = p.parent_id
             WHERE p.note_id = n.id AND p.deleted = 0 AND q.trashed_at IS NULL)
          FROM branches b JOIN notes n ON n.id = b.note_id
@@ -167,11 +169,21 @@ pub(crate) fn first_parent(db: &Connection, id: &str) -> Result<Option<String>> 
 }
 
 fn crumb(db: &Connection, key: Option<&Keyring>, id: &str) -> Result<Crumb> {
-    let mut query = db.prepare_cached("SELECT title, sealed_title, kind, meta FROM notes WHERE id = ?")?;
+    let mut query = db.prepare_cached(&format!(
+        "SELECT n.title, n.sealed_title, n.kind, n.meta, {HAS_CHILDREN} FROM notes n WHERE n.id = ?"
+    ))?;
     Ok(query.query_row([id], |r| {
         let meta: RowMeta = serde_json::from_str(r.get_ref(3)?.as_str()?).unwrap_or_default();
         let (title, _) = open_title(key, id, r.get(0)?, r.get(1)?);
-        Ok(Crumb { id: id.to_owned(), title, kind: r.get(2)?, color: meta.color, outside: meta.include == Some(false) })
+        Ok(Crumb {
+            id: id.to_owned(),
+            title,
+            kind: r.get(2)?,
+            has_children: r.get(4)?,
+            icon: meta.icon,
+            color: meta.color,
+            outside: meta.include == Some(false),
+        })
     })?)
 }
 

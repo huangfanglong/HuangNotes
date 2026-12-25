@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Choice } from '../../views/Switcher.svelte';
+  import { where, type Where } from '../state/workspace.svelte';
   import Icon from './Icon.svelte';
   import { keys } from './tip.svelte';
 
@@ -9,7 +10,7 @@
     label: string;
     placeholder: string;
     onclose: () => void;
-    onchoose: (choice: Choice, beside: boolean) => void;
+    onchoose: (choice: Choice, where: Where) => void;
   }
   let { query = $bindable(), choices, label, placeholder, onclose, onchoose }: Props = $props();
 
@@ -29,7 +30,7 @@
     if (event.isComposing) return;
     if (event.key === 'ArrowDown') at = (at + 1) % Math.max(1, choices.length);
     else if (event.key === 'ArrowUp') at = (at + choices.length - 1) % Math.max(1, choices.length);
-    else if (event.key === 'Enter' && chosen) onchoose(chosen, event.ctrlKey || event.metaKey);
+    else if (event.key === 'Enter' && chosen) onchoose(chosen, event.ctrlKey || event.metaKey ? 'tab' : 'here');
     else return;
     event.preventDefault();
   }
@@ -61,7 +62,7 @@
         tabindex="-1"
         aria-selected={i === at}
         onpointermove={() => (at = i)}
-        onclick={(e) => onchoose(choice, e.ctrlKey || e.metaKey)}
+        onclick={(e) => onchoose(choice, where(e))}
       >
         <Icon name={choice.icon} />
         <span class="label">{choice.label}</span>

@@ -1,7 +1,7 @@
 /** Everything that can be done with a note from the tree. */
 import { call } from './api';
 import { EXPORTS, exportDrawn } from './export';
-import { CLOTHS, clothOf, settings } from './state/settings.svelte';
+import { CLOTHS, clothOf } from './state/settings.svelte';
 import { library } from './state/library.svelte';
 import { attempt, toasts } from './state/toasts.svelte';
 import { workspace } from './state/workspace.svelte';
@@ -12,19 +12,21 @@ import { STATUSES } from './ui/StatusMark.svelte';
 import { plural } from './words';
 
 const KINDS: { kind: Kind; label: string; icon: string }[] = [
-  { kind: 'text', label: 'Text', icon: 'note-pencil' },
+  { kind: 'text', label: 'Note', icon: 'note-pencil' },
   { kind: 'sheet', label: 'Spreadsheet', icon: 'table' },
   { kind: 'mindmap', label: 'Mind map', icon: 'tree-structure' },
   { kind: 'sketch', label: 'Sketch', icon: 'scribble-loop' },
   { kind: 'map', label: 'Relation map', icon: 'graph' },
 ];
 
-export function kindsMenu(parent: string, after?: string): MenuEntry[] {
-  return KINDS.map(({ kind, label, icon }) => ({
+/** The kinds of notes to choose from. There are no books inside a book. */
+export function kindsMenu(parent: string, after: string | undefined, inBook: boolean): MenuEntry[] {
+  const kinds: MenuEntry[] = KINDS.map(({ kind, label, icon }) => ({
     label,
     icon,
     run: () => attempt(() => workspace.create(parent, kind, after)),
   }));
+  return inBook ? kinds : [...kinds, { label: 'Book', icon: 'book', run: () => ask.newBook(parent, after) }];
 }
 
 export async function removeRow(row: Row): Promise<void> {
@@ -56,12 +58,15 @@ export async function protectRow(row: Pick<Row, 'id' | 'protected' | 'hasChildre
 export function rowMenu(row: Row, key: string, rename: () => void): MenuEntry[] {
   const meta = (changes: Parameters<typeof library.setMeta>[1]) => () => attempt(() => library.setMeta(row.id, changes));
   const book = row.kind === 'book';
-  const hidden = settings.all.shelf === row.id;
+  const inBook = library.inBook(key);
+  const top = library.shelf === row.id;
   const prose = row.kind === 'text';
   return [
-    { label: 'Open beside', icon: 'square-split-horizontal', run: () => workspace.open(row.id, { beside: true, key }) },
-    { label: 'New inside', icon: 'plus', items: kindsMenu(row.id) },
-    { label: 'New below', icon: 'arrows-in-line-vertical', items: kindsMenu(row.parent, row.id) },
+    { label: 'Open in a new tab', icon: 'tabs', run: () => workspace.open(row.id, { where: 'tab', key }) },
+    { label: 'Open beside', icon: 'square-split-horizontal', run: () => workspace.open(row.id, { where: 'beside', key }) },
+    'line',
+    { label: 'New inside', icon: 'plus', items: kindsMenu(row.id, undefined, inBook || book) },
+    { label: 'New below', icon: 'arrows-in-line-vertical', items: kindsMenu(row.parent, row.id, inBook) },
     'line',
     { label: 'Rename', icon: 'pencil-simple', shortcut: 'F2', disabled: row.locked, run: rename },
     {
@@ -69,7 +74,7 @@ export function rowMenu(row: Row, key: string, rename: () => void): MenuEntry[] 
       icon: 'selection-all',
       run: () => ask.icon(row.icon, (icon) => meta({ icon })()),
     },
-    ...(prose
+    ...(prose && (inBook || row.status)
       ? [
           {
             label: 'Status',
@@ -88,23 +93,26 @@ export function rowMenu(row: Row, key: string, rename: () => void): MenuEntry[] 
             icon: 'palette',
             items: Object.entries(CLOTHS).map(([cloth, label]) => ({ label, checked: clothOf(row.color) === cloth, run: meta({ color: cloth }) })),
           },
-          {
-            label: hidden ? 'Show all notes' : 'Show only this book',
-            icon: 'books',
-            run: async () => {
-              const next = hidden ? 'root' : row.id;
-              await library.load([next]);
-              settings.set('shelf', next);
-            },
-          },
         ]
-      : [
+      : []),
+    ...(inBook
+      ? [
           {
             label: row.outside ? 'Take into the manuscript' : 'Keep out of the manuscript',
             icon: row.outside ? 'eye' : 'eye-slash',
             run: meta({ include: row.outside ? null : false }),
           },
-        ]),
+        ]
+      : []),
+    ...(row.hasChildren
+      ? [
+          {
+            label: top ? 'Show the whole tree' : 'Show only this branch',
+            icon: 'crosshair-simple',
+            run: () => attempt(() => library.narrow(top ? 'root' : row.id)),
+          },
+        ]
+      : []),
     'line',
     {
       label: 'Move to',

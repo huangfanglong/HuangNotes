@@ -65,6 +65,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="behind"
+    data-over
     onpointerdown={closeMenu}
     oncontextmenu={(e) => {
       e.preventDefault();

@@ -22,6 +22,8 @@ pub struct Backlink {
     pub id: String,
     pub title: String,
     pub kind: String,
+    pub has_children: bool,
+    pub icon: Option<String>,
     pub path: Vec<Crumb>,
     pub excerpt: Vec<Piece>,
 }
@@ -89,10 +91,9 @@ fn ids(db: &Connection, sql: &str, id: &str) -> Result<Vec<String>> {
 }
 
 fn look(db: &Connection, key: Option<&Keyring>, id: String, excerpt: Vec<Piece>) -> Result<Backlink> {
-    let mut above = path(db, key, &id)?;
-    let own = above.pop();
-    let (title, kind) = own.map(|c| (c.title, c.kind)).unwrap_or_default();
-    Ok(Backlink { id, title, kind, path: above, excerpt })
+    let mut path = path(db, key, &id)?;
+    let Crumb { title, kind, has_children, icon, .. } = path.pop().unwrap_or_default();
+    Ok(Backlink { id, title, kind, has_children, icon, path, excerpt })
 }
 
 impl Library {

@@ -37,6 +37,8 @@
     content: DocNode;
     version: number;
     readonly: boolean;
+    /** Paragraphs and breaks look like those of a book. */
+    inBook?: boolean;
     placeholder?: string;
     language?: string;
     onedit: (read: () => DocNode) => void;
@@ -49,6 +51,7 @@
     content,
     version,
     readonly,
+    inBook = false,
     placeholder = 'Write, or type / to insert something',
     language,
     onedit,
@@ -112,7 +115,7 @@
       Typing.configure({ quotes: () => settings.all.quotes, dashes: () => settings.all.dashes }),
       FocusLine.configure({ typewriter: () => settings.all.typewriter || workspace.focus }),
       Find,
-      Insert.configure({ note: id, footnote: addFootnote }),
+      Insert.configure({ note: id, inBook, footnote: addFootnote }),
       MentionNote.configure({ note: id }),
       Paste,
     ];
@@ -214,14 +217,15 @@
     const dom = editor.view.dom;
     dom.spellcheck = settings.all.spelling;
     if (language) dom.lang = language;
-    dom.dataset.paragraphs = settings.all.paragraphs;
+    dom.dataset.paragraphs = settings.paragraphs(inBook);
+    dom.dataset.divider = inBook ? 'scene' : 'line';
     dom.dataset.justify = String(settings.all.justify);
     dom.classList.toggle('dim', settings.all.dim);
     dom.classList.toggle('typewriter', settings.all.typewriter || workspace.focus);
   });
 
   function follow(href: string, beside = false) {
-    if (href.startsWith('note:')) workspace.open(href.slice(5), { beside });
+    if (href.startsWith('note:')) workspace.open(href.slice(5), { where: beside ? 'beside' : 'here' });
     else void openOutside(href);
   }
 

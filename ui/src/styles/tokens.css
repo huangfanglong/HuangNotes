@@ -3,15 +3,45 @@
  * is a shade lighter than what is around it. Nothing is pure white or black, and
  * no area larger than a button is coloured.
  *
- *   --side        ground of the tree; --side-over a row under the pointer
+ *   --side        the frame: tools, tree and tabs; --side-over what is under the pointer
  *   --label       the open note in the tree
  *   --page        what is written on, and dialogs
  *   --panel       side panel, hover on the page
  *   --well        pressed, tracks, quiet fills
+ *   --leave       the button that closes the window, under the pointer
  *
  * The hue comes from accents.css. styles/contrast.test.ts checks every pair.
  */
 :root {
+  --sans: 'Archivo Variable', 'Segoe UI', system-ui, 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --mono: 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --cjk-serif: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', 'Yu Mincho';
+
+  /* Interface sizes, about 1.14 apart. */
+  --t-1: 0.75rem;
+  --t-2: 0.8125rem;
+  --t-3: 0.875rem;
+  --t-4: 1rem;
+  --t-5: 1.1875rem;
+  --t-6: 1.5rem;
+  --t-7: 2rem;
+
+  /* What is inside something round is less round than it. */
+  --r-1: 4px;
+  --r-2: 6px;
+  --r-3: 10px;
+
+  /* Height of the strip at the top with the tabs and the window's buttons. */
+  --strip: 42px;
+
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --quick: 140ms;
+  --calm: 220ms;
+}
+
+/* Also for a part of the page, such as the small pictures in the settings. */
+:root,
+[data-theme='light'] {
   color-scheme: light;
 
   --side: oklch(0.917 0.0045 var(--h));
@@ -34,37 +64,17 @@
   --bad: oklch(0.47 0.12 25);
   --good-tint: oklch(0.925 0.025 155);
   --bad-tint: oklch(0.93 0.02 25);
+  --leave: oklch(0.52 0.15 26);
+  --leave-ink: oklch(0.98 0.005 26);
 
   /* Highlighters. */
   --mark-1: oklch(0.885 0.035 160);
   --mark-2: oklch(0.885 0.032 235);
   --mark-3: oklch(0.885 0.035 5);
   --mark-4: oklch(0.885 0.038 60);
-
-  --sans: 'Archivo Variable', 'Segoe UI', system-ui, 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
-  --mono: 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
-  --cjk-serif: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', 'Yu Mincho';
-
-  /* Interface sizes, about 1.14 apart. */
-  --t-1: 0.75rem;
-  --t-2: 0.8125rem;
-  --t-3: 0.875rem;
-  --t-4: 1rem;
-  --t-5: 1.1875rem;
-  --t-6: 1.5rem;
-  --t-7: 2rem;
-
-  /* Boards have square corners. */
-  --r-1: 2px;
-  --r-2: 4px;
-  --r-3: 6px;
-
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --quick: 140ms;
-  --calm: 220ms;
 }
 
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   color-scheme: dark;
 
   --side: oklch(0.196 0.004 var(--h));

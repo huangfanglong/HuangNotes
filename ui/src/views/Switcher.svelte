@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import type { Where } from '../lib/state/workspace.svelte';
   import type { Found } from '../lib/types';
 
   export interface Choice {
@@ -7,7 +8,7 @@
     detail: string;
     icon: string;
     shortcut?: string;
-    run: (beside: boolean) => unknown;
+    run: (where: Where) => unknown;
   }
 
   export function noteDetail(note: Found): string {
@@ -18,7 +19,7 @@
 <script lang="ts">
   import { call } from '../lib/api';
   import { commands } from '../lib/commands';
-  import { noteIcon } from '../lib/icons';
+  import { listIcon } from '../lib/icons';
   import { library } from '../lib/state/library.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
@@ -54,8 +55,8 @@
         key: note.id,
         label: note.title || 'Untitled',
         detail: noteDetail(note),
-        icon: noteIcon(note) ?? 'file-text',
-        run: (beside: boolean) => workspace.open(note.id, { beside }),
+        icon: listIcon(note),
+        run: (where: Where) => workspace.open(note.id, { where }),
       })),
       ...actions.map((c) => ({ key: c.label, label: c.label, detail: '', icon: c.icon, shortcut: c.shortcut, run: () => c.run() })),
       ...(title
@@ -84,9 +85,9 @@
     label="Go to a note or run a command"
     placeholder="Title of a note, or what you want to do"
     onclose={close}
-    onchoose={(choice, beside) => {
+    onchoose={(choice, where) => {
       close();
-      void choice.run(beside);
+      void choice.run(where);
     }}
   />
 {/if}

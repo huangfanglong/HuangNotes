@@ -1,7 +1,6 @@
 /** The tree as far as it has been unfolded, kept in step with the library. */
 import { call } from '../api';
-import type { Changes, Kind, Meta, Place, Protection, Row, SyncStatus } from '../types';
-import { rowIcon } from '../icons';
+import type { Changes, Kind, Meta, Note, Place, Protection, Row, SyncStatus } from '../types';
 import { settings } from './settings.svelte';
 
 export interface TreeRow {
@@ -10,14 +9,14 @@ export interface TreeRow {
   row: Row;
   depth: number;
   open: boolean;
-  /** Others beside it have an icon, so its title starts where theirs do. */
-  room: boolean;
 }
 
 class Library {
   /** Children by parent id, for every parent that was unfolded. */
   children = $state.raw<ReadonlyMap<string, Row[]>>(new Map());
   unfolded = $state.raw<ReadonlySet<string>>(new Set());
+  /** The note the tree is narrowed to. */
+  top = $state.raw<Note | null>(null);
   protection = $state<Protection>('unset');
   remotes = $state.raw<SyncStatus[]>([]);
   /** Rises with every change, for views that read more than the tree. */
@@ -30,8 +29,8 @@ class Library {
   async start(): Promise<void> {
     const saved = settings.all.unfolded;
     this.unfolded = new Set(saved);
-    const parents = [...new Set(['root', settings.all.shelf, ...saved.map((key) => key.split('/').at(-1)!)])];
-    await this.load(parents);
+    await this.load([...new Set(['root', ...saved.map((key) => key.split('/').at(-1)!)])]);
+    if (settings.all.shelf !== 'root') await this.narrow(settings.all.shelf).catch(() => this.narrow('root'));
     this.protection = await call<Protection>('protect.status');
     this.remotes = await call<SyncStatus[]>('sync.status');
   }
@@ -44,24 +43,41 @@ class Library {
     this.children = next;
   }
 
+  /** The note whose children the tree begins with. */
+  get shelf(): string {
+    return this.top?.id ?? 'root';
+  }
+
+  /** Shows only what is inside a note, or everything again for `root`. */
+  async narrow(id: string): Promise<void> {
+    const note = id === 'root' ? null : await call<Note>('note.get', { id });
+    const top = note?.trashed ? null : note;
+    await this.load([top?.id ?? 'root']);
+    this.top = top;
+    settings.set('shelf', this.shelf);
+  }
+
   /** The visible lines below `top`. */
   rows(top: string): TreeRow[] {
     const out: TreeRow[] = [];
-    const walk = (parent: string, prefix: string, depth: number, book: boolean) => {
-      const rows = this.children.get(parent) ?? [];
-      // Not in a book: the one icon there belongs to the shelf beside its chapters.
-      const room = !book && rows.some((row) => rowIcon(row) !== null);
-      for (const row of rows) {
+    const walk = (parent: string, prefix: string, depth: number) => {
+      for (const row of this.children.get(parent) ?? []) {
         const key = `${prefix}/${row.id}`;
         // A note can turn up inside itself only while a sync is settling.
         const open = row.hasChildren && this.unfolded.has(key) && !prefix.split('/').includes(row.id);
-        out.push({ key, row, depth, open, room });
-        if (open) walk(row.id, key, depth + 1, row.kind === 'book');
+        out.push({ key, row, depth, open });
+        if (open) walk(row.id, key, depth + 1);
       }
     };
-    // Below the root the tree can only be narrowed to a book.
-    walk(top, top, 0, top !== 'root');
+    walk(top, top, 0);
     return out;
+  }
+
+  /** Whether the note on this line is inside a book. */
+  inBook(key: string): boolean {
+    const above = key.split('/').slice(0, -1).map((id) => this.find(id));
+    const beyond = this.top ? [...(this.top.places[0] ?? []), this.top] : [];
+    return [...beyond, ...above].some((note) => note?.kind === 'book');
   }
 
   async unfold(key: string, open: boolean): Promise<void> {
@@ -117,6 +133,7 @@ class Library {
       for (const [parent, rows] of this.children) if (rows.some((row) => changes.parents.includes(row.id))) stale.add(parent);
     }
     for (const listener of this.#listeners) listener(changes);
+    if (this.top && (changes.everything || notes.has(this.top.id))) await this.narrow(this.top.id).catch(() => this.narrow('root'));
     await this.load([...stale]);
     if (stale.size || notes.size || changes.settings.length) {
       this.revision++;

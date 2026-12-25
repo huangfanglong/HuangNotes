@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod clipper;
+mod frame;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -15,8 +16,7 @@ use huangnotes_core::{FileInfo, Options};
 use serde_json::Value;
 use tauri::http::{Response, StatusCode};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::window::Color;
-use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -94,20 +94,6 @@ fn open_library(handle: &AppHandle) -> anyhow::Result<Arc<App>> {
     Ok(tauri::async_runtime::block_on(async { App::open(setup) })?)
 }
 
-/// The window as it should look before the interface is drawn: with the theme of
-/// the settings, and in the colour of the page instead of a white flash.
-fn show(window: &WebviewWindow, app: &App) -> tauri::Result<()> {
-    let settings = app.lib.local("interface").ok().flatten().unwrap_or_default();
-    window.set_theme(match settings["theme"].as_str() {
-        Some("light") => Some(Theme::Light),
-        Some("dark") => Some(Theme::Dark),
-        _ => None,
-    })?;
-    let page = if window.theme()? == Theme::Dark { Color(26, 29, 28, 255) } else { Color(242, 244, 243, 255) };
-    window.set_background_color(Some(page))?;
-    window.show()
-}
-
 fn forward_events(handle: AppHandle, app: &Arc<App>) {
     let mut events = app.subscribe();
     tauri::async_runtime::spawn(async move {
@@ -155,10 +141,11 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        // Shown once it is ready, and never in full screen from the start.
+        // Shown once it is ready, and never in full screen from the start. Older
+        // versions had a title bar, which must not come back with their state.
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::FULLSCREEN)
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -175,6 +162,8 @@ fn main() {
             upload_cancel,
             open_folder,
             quit,
+            frame::set_theme,
+            frame::place_maximize,
             clipper::clipper_status,
             clipper::clipper_set
         ])
@@ -185,12 +174,12 @@ fn main() {
             tauri.manage(Clipper::start(app.clone()));
             tauri.manage(app.clone());
             if let Some(window) = tauri.get_webview_window("main") {
-                show(&window, &app)?;
+                frame::show(&window, &app)?;
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 // The interface saves what is still unsaved and then calls
                 // `quit`. If it doesn't answer, the window must close anyway.
                 api.prevent_close();
@@ -202,6 +191,12 @@ fn main() {
                     let _ = quit(handle.clone(), app).await;
                 });
             }
+            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(window) = window.app_handle().get_webview_window("main") {
+                    let _ = frame::refresh(&window);
+                }
+            }
+            _ => {}
         })
         .run(tauri::generate_context!());
     if let Err(e) = result {

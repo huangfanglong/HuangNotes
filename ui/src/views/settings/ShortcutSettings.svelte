@@ -16,9 +16,9 @@
     ['Open a link in the text', 'Mod+Click'],
   ] as const;
   const typed = [
-    ['/', 'Insert a scene break, picture, table, footnote and more'],
-    ['@', 'Link a person, a place or any other note'],
-    ['---', 'Scene break, on a line of its own'],
+    ['/', 'Insert a picture, list, table, footnote and more'],
+    ['@', 'Link another note'],
+    ['---', 'Line across the page; in a book, a scene break'],
     ['#, ##, ###', 'Heading, followed by a space'],
     ['>', 'Quotation, followed by a space'],
     ['- or 1.', 'List, followed by a space'],
@@ -31,7 +31,7 @@
   <dl>
     {#each rows as [label, shortcut] (label)}
       <dt>{label}</dt>
-      <dd>{keys(shortcut).replace('ArrowLeft', '←').replace('ArrowRight', '→')}</dd>
+      <dd>{keys(shortcut)}</dd>
     {/each}
   </dl>
 {/snippet}

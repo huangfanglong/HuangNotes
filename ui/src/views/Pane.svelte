@@ -1,10 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { commands, toggleFocus } from '../lib/commands';
+  import { actions } from '../lib/commands';
   import { rowMenu } from '../lib/rowmenu';
+  import { library } from '../lib/state/library.svelte';
   import { sessions, type NoteSession } from '../lib/state/session.svelte';
   import { settings } from '../lib/state/settings.svelte';
-  import { workspace, type Pane } from '../lib/state/workspace.svelte';
+  import { VIEWS, workspace, type Pane, type Tab } from '../lib/state/workspace.svelte';
   import type { Row } from '../lib/types';
   import IconButton from '../lib/ui/IconButton.svelte';
   import { openMenu } from '../lib/ui/menu.svelte';
@@ -12,12 +13,12 @@
   import FindView from './FindView.svelte';
   import NoteView from './NoteView.svelte';
   import ReadView from './ReadView.svelte';
+  import RecentView from './RecentView.svelte';
   import SettingsView from './SettingsView.svelte';
-  import StartView from './StartView.svelte';
   import StatusLine from './StatusLine.svelte';
   import TrashView from './TrashView.svelte';
 
-  let { pane, index, ontree, narrow }: { pane: Pane; index: number; ontree: () => void; narrow: boolean } = $props();
+  let { tab, pane, index, narrow }: { tab: Tab; pane: Pane; index: number; narrow: boolean } = $props();
 
   let session = $state.raw<NoteSession | null>(null);
   const view = $derived(pane.view);
@@ -33,8 +34,15 @@
     return () => void sessions.release(used);
   });
 
-  const active = $derived(index === workspace.active);
+  const active = $derived(tab === workspace.tab && index === tab.active);
   const note = $derived(session?.note);
+
+  $effect(() => {
+    if (!note || !session) return;
+    pane.label(note);
+    // While it is being typed, it isn't in the note yet.
+    if (!note.locked) pane.title = session.title;
+  });
 
   // The tree and the strip follow the note in the active pane.
   $effect(() => {
@@ -50,9 +58,7 @@
   });
   const outside = $derived(note?.meta.include === false);
 
-  const title = $derived(
-    { start: 'Start', trash: 'Trash', settings: 'Settings', find: 'Find and replace', graph: 'Connections', read: '', note: '' }[view.name],
-  );
+  const title = $derived(view.name === 'note' ? '' : VIEWS[view.name].title);
 
   $effect(() => {
     if (active) document.title = session?.title ? `${session.title} – HuangNotes` : title ? `${title} – HuangNotes` : 'HuangNotes';
@@ -64,18 +70,18 @@
     const row: Row = {
       ...note,
       parent,
-      hasChildren: true,
+      hasChildren: library.find(note.id)?.hasChildren ?? true,
       places: note.places.length,
       icon: note.meta.icon ?? null,
       color: note.meta.color ?? null,
       status: note.meta.status ?? null,
       outside,
     };
-    const actions = commands.filter((c) => ['Show connections', 'Keep a version'].includes(c.label));
     openMenu(
       event.currentTarget as HTMLElement,
       [
-        ...actions.map((c) => ({ label: c.label, icon: c.icon, shortcut: c.shortcut, run: c.run })),
+        actions.connections,
+        actions.keep,
         'line',
         ...rowMenu(row, workspace.selected ?? note.id, () => document.querySelector<HTMLElement>('[data-title]')?.focus()),
       ],
@@ -86,39 +92,35 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  class={{ active: active && workspace.panes.length > 1 }}
+  class={{ active: active && tab.panes.length > 1 }}
   aria-label={session?.title || title}
-  onfocusin={() => (workspace.active = index)}
-  onpointerdown={() => (workspace.active = index)}
+  onfocusin={() => (tab.active = index)}
+  onpointerdown={() => (tab.active = index)}
 >
   {#if !workspace.focus}
     <header>
-      {#if index === 0}
-        <IconButton icon="sidebar-simple" label={settings.all.sidebar && !narrow ? 'Hide the tree' : 'Show the tree'} shortcut="Mod+B" onclick={ontree} />
-      {/if}
-      <IconButton icon="arrow-left" label="Back" shortcut="Alt+ArrowLeft" disabled={!pane.back.length} onclick={() => pane.step('back')} />
-      <IconButton icon="arrow-right" label="Forward" shortcut="Alt+ArrowRight" disabled={!pane.forward.length} onclick={() => pane.step('forward')} />
+      <div class="way">
+        <IconButton icon="arrow-left" label="Back" shortcut="Alt+ArrowLeft" disabled={!pane.back.length} onclick={() => pane.step('back')} />
+        <IconButton icon="arrow-right" label="Forward" shortcut="Alt+ArrowRight" disabled={!pane.forward.length} onclick={() => pane.step('forward')} />
+      </div>
       <nav aria-label="Where this note is">
         {#each path as crumb (crumb.id)}
           <button type="button" onclick={() => workspace.open(crumb.id)}>{crumb.title || 'Protected note'}</button><span aria-hidden="true">/</span>
         {/each}
-        <span class="here">{session ? session.title || (note?.locked ? 'Protected note' : note ? 'Untitled' : '') : title}</span>
+        {#if session}<span class="here">{session.title || (note?.locked ? 'Protected note' : note ? 'Untitled' : '')}</span>{/if}
       </nav>
       <div class="tools">
         {#if view.name === 'note' && note}
-          <IconButton icon="corners-out" label="Only the page" shortcut="F11" onclick={toggleFocus} />
-          {#if workspace.panes.length === 1 && !narrow}
-            <IconButton icon="square-split-horizontal" label="Open a second page beside" onclick={() => workspace.show(view, true)} />
+          <IconButton icon="corners-out" label="Focus mode" shortcut="F11" onclick={actions.focus.run} />
+          {#if tab.panes.length === 1 && !narrow}
+            <IconButton icon="square-split-horizontal" label="Open a second page beside" onclick={() => workspace.show(view, 'beside')} />
           {/if}
           {#if !narrow}
             <IconButton icon="info" label="Side panel" shortcut="Mod+Alt+B" on={settings.all.aside} onclick={() => settings.set('aside', !settings.all.aside)} />
           {/if}
           <IconButton icon="dots-three" label="More" onclick={more} />
         {/if}
-        {#if view.name !== 'note' && view.name !== 'start' && pane.back.length && workspace.panes.length === 1}
-          <IconButton icon="x" label="Close" onclick={() => pane.step('back')} />
-        {/if}
-        {#if workspace.panes.length > 1}
+        {#if tab.panes.length > 1}
           <IconButton icon="x" label="Close this page" onclick={() => workspace.close(index)} />
         {/if}
       </div>
@@ -145,13 +147,13 @@
     <TrashView />
   {:else if view.name === 'settings'}
     <SettingsView section={view.section} />
-  {:else if view.name === 'start'}
-    <StartView />
+  {:else if view.name === 'recent'}
+    <RecentView />
   {/if}
 </section>
 
 {#if workspace.focus && active}
-  <div class="leave"><IconButton icon="corners-in" label="Back to the whole window" shortcut="Escape" onclick={toggleFocus} /></div>
+  <div class="leave"><IconButton icon="corners-in" label="Back to the whole window" shortcut="Escape" onclick={actions.focus.run} /></div>
 {/if}
 
 <style>
@@ -162,7 +164,6 @@
     flex-direction: column;
     min-width: 0;
     height: 100%;
-    background: var(--page);
   }
   header {
     display: flex;
@@ -170,7 +171,8 @@
     gap: 2px;
     height: 44px;
     flex: none;
-    padding: 0 8px;
+    padding: 0 10px;
+    container-type: inline-size;
   }
   .active header nav .here {
     color: var(--ink);
@@ -205,9 +207,21 @@
     text-overflow: ellipsis;
     color: var(--ink-2);
   }
+  .way,
   .tools {
     display: flex;
     gap: 2px;
+  }
+  /* Beside another page there may be room for little more than the buttons. */
+  @container (max-width: 300px) {
+    nav > * {
+      display: none;
+    }
+  }
+  @container (max-width: 200px) {
+    .way {
+      display: none;
+    }
   }
   .leave {
     position: fixed;

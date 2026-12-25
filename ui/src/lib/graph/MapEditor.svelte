@@ -137,7 +137,7 @@
     return from ? between(from, cardOf(gestures.reach!.over) ?? gestures.reach!.to) : null;
   });
 
-  const open = (id: string, beside = true) => map.known.notes.has(id) && workspace.open(id, { beside });
+  const open = (id: string, beside = true) => map.known.notes.has(id) && workspace.open(id, { where: beside ? 'beside' : 'here' });
   const inView = () => toSurface(viewport.view, { x: viewport.size.width / 2, y: viewport.size.height / 2 });
 
   function show(ids: ReadonlySet<string>) {

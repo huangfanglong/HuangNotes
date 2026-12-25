@@ -12,7 +12,7 @@
 
 {#if dialogs.open}
   {const open = $derived(dialogs.open)}
-  {#if open.name === 'newBook'}<NewBookDialog onclose={close} />
+  {#if open.name === 'newBook'}<NewBookDialog parent={open.parent} after={open.after} onclose={close} />
   {:else if open.name === 'import'}<ImportDialog parent={open.parent} onclose={close} />
   {:else if open.name === 'export'}<ExportDialog id={open.id} onclose={close} />
   {:else if open.name === 'unlock'}<UnlockDialog then={open.then} onclose={close} />

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { call } from '../../lib/api';
-  import { noteIcon } from '../../lib/icons';
+  import { listIcon } from '../../lib/icons';
   import type { Found } from '../../lib/types';
   import ChoiceList from '../../lib/ui/ChoiceList.svelte';
   import { noteDetail, type Choice } from '../Switcher.svelte';
@@ -29,7 +29,7 @@
       key: note.id,
       label: note.title || 'Untitled',
       detail: noteDetail(note),
-      icon: noteIcon(note) ?? 'file-text',
+      icon: listIcon(note),
       run: () => done(note.id),
     })),
     // Relations need a note; only moving and placing can use the top level.
@@ -47,6 +47,6 @@
   {onclose}
   onchoose={(choice) => {
     onclose();
-    void choice.run(false);
+    void choice.run('here');
   }}
 />

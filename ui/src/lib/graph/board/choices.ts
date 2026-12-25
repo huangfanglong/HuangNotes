@@ -1,5 +1,5 @@
 import { call } from '../../api';
-import { noteIcon } from '../../icons';
+import { listIcon } from '../../icons';
 import type { Found } from '../../types';
 
 /** A line in a Picker. */
@@ -21,6 +21,6 @@ export async function findNotes(text: string): Promise<Choice[]> {
       id: note.id,
       title: note.title,
       detail: note.path.map((above) => above.title || 'Protected note').join(' / '),
-      icon: noteIcon(note) ?? 'file-text',
+      icon: listIcon(note),
     }));
 }

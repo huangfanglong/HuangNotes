@@ -121,7 +121,7 @@
         onchange={(on) => session.set({ untitled: on ? null : true })}
       />
     {:else}
-      <Field label="In short"><textarea rows="3" value={meta.synopsis ?? ''} onchange={text('synopsis')}></textarea></Field>
+      <Field label="Summary"><textarea rows="3" value={meta.synopsis ?? ''} onchange={text('synopsis')}></textarea></Field>
       <Field label="Other names" help="Separated by commas. Texts that use one show up under Links.">
         <input value={(meta.aliases ?? []).join(', ')} onchange={list('aliases')} />
       </Field>
@@ -165,7 +165,7 @@
         {/each}
       </dd>
     {/if}
-    <dt>Begun</dt>
+    <dt>Created</dt>
     <dd>{dateTime(note.createdAt)}</dd>
     <dt>Last edited</dt>
     <dd>{dateTime(note.editedAt)}</dd>

@@ -81,6 +81,15 @@
   content: var(--scene-break, '* * *');
   white-space: pre;
 }
+/* Outside a book it is a plain line. */
+.manuscript[data-divider='line'] hr.scene {
+  margin: 1.8em 0;
+}
+.manuscript[data-divider='line'] hr.scene::before {
+  content: '';
+  display: block;
+  border-top: 1px solid var(--line-strong);
+}
 
 .manuscript blockquote {
   margin: 1.1em 0;

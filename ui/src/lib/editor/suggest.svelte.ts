@@ -3,7 +3,7 @@ import { Extension, type Editor, type Range } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';
 import { Suggestion, type SuggestionKeyDownProps, type SuggestionProps } from '@tiptap/suggestion';
 import { addMedia, call } from '../api';
-import { noteIcon } from '../icons';
+import { listIcon } from '../icons';
 import { library } from '../state/library.svelte';
 import { attempt } from '../state/toasts.svelte';
 import type { Found, Kind } from '../types';
@@ -79,7 +79,7 @@ async function embedNew(editor: Editor, parent: string, kind: Kind, title: strin
   if (id) editor.chain().focus().insertContent({ type: 'noteEmbed', attrs: { note: id } }).run();
 }
 
-function insertions(noteId: string, footnote: (editor: Editor) => void): (Option & { words: string })[] {
+function insertions(noteId: string, inBook: boolean, footnote: (editor: Editor) => void): (Option & { words: string })[] {
   const simple = (key: string, label: string, icon: string, words: string, run: (editor: Editor) => unknown, detail?: string) => ({
     key,
     label,
@@ -91,8 +91,10 @@ function insertions(noteId: string, footnote: (editor: Editor) => void): (Option
       return run(editor);
     },
   });
+  const divide = (e: Editor) => e.chain().focus().setHorizontalRule().run();
   return [
-    simple('scene', 'Scene break', 'asterisk', 'divider line rule', (e) => e.chain().focus().setHorizontalRule().run()),
+    // In a chapter it is what is inserted most.
+    ...(inBook ? [simple('scene', 'Scene break', 'asterisk', 'divider line rule', divide)] : []),
     simple('media', 'Picture, video or sound', 'image', 'photo image gif animation audio illustration file', async (e) => {
       const files = await attempt(() => addMedia());
       if (files?.length) e.chain().focus().insertFigures(files).run();
@@ -107,16 +109,18 @@ function insertions(noteId: string, footnote: (editor: Editor) => void): (Option
     simple('tasks', 'To-do list', 'check-square', 'task checkbox', (e) => e.chain().focus().toggleTaskList().run()),
     simple('table', 'Table', 'table', 'grid rows columns', (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()),
     simple('code', 'Code block', 'code-block', 'program snippet', (e) => e.chain().focus().setCodeBlock().run()),
+    ...(inBook ? [] : [simple('line', 'Line across', 'minus', 'divider horizontal rule', divide)]),
     simple('sheet', 'Spreadsheet', 'table', 'calculate formula cells', (e) => embedNew(e, noteId, 'sheet', 'Sheet'), 'A new note inside this one'),
     simple('mindmap', 'Mind map', 'tree-structure', 'ideas branches', (e) => embedNew(e, noteId, 'mindmap', 'Mind map'), 'A new note inside this one'),
     simple('sketch', 'Sketch or diagram', 'scribble-loop', 'draw drawing diagram whiteboard', (e) => embedNew(e, noteId, 'sketch', 'Sketch'), 'A new note inside this one'),
   ];
 }
 
-export const Insert = Extension.create<{ note: string; footnote: (editor: Editor) => void }>({
+export const Insert = Extension.create<{ note: string; inBook: boolean; footnote: (editor: Editor) => void }>({
   name: 'insertMenu',
   addProseMirrorPlugins() {
-    const all = insertions(this.options.note, this.options.footnote);
+    const { note, inBook, footnote } = this.options;
+    const all = insertions(note, inBook, footnote);
     return [
       Suggestion<Option, Option>({
         editor: this.editor,
@@ -168,7 +172,7 @@ export const MentionNote = Extension.create<{ note: string }>({
               key: note.id,
               label: note.title,
               detail: note.path.map((c) => c.title || 'Protected note').join(' / '),
-              icon: noteIcon(note) ?? 'file-text',
+              icon: listIcon(note),
               run: link(note.id, note.title),
             }));
           const name = query.trim();

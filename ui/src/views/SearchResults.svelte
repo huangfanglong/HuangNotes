@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { noteIcon } from '../lib/icons';
-  import { workspace } from '../lib/state/workspace.svelte';
+  import { listIcon } from '../lib/icons';
+  import { where, workspace } from '../lib/state/workspace.svelte';
   import type { Found } from '../lib/types';
   import Icon from '../lib/ui/Icon.svelte';
 
@@ -8,7 +8,7 @@
 
   function open(item: Found, event: MouseEvent) {
     const word = item.excerpt.find((piece) => piece.hit)?.text;
-    workspace.open(item.id, { beside: event.ctrlKey || event.metaKey, jump: item.kind === 'text' ? word : undefined });
+    workspace.open(item.id, { where: where(event), jump: item.kind === 'text' ? word : undefined });
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -29,7 +29,7 @@
   {#each found as item (item.id)}
     <button type="button" class={{ current: workspace.noteId === item.id }} onclick={(e) => open(item, e)}>
       <span class="title">
-        {#if noteIcon(item)}<Icon name={noteIcon(item)!} size={15} />{/if}
+        <Icon name={listIcon(item)} size={15} />
         {item.title || 'Untitled'}
       </span>
       {#if item.path.length}<span class="path">{item.path.map((c) => c.title || 'Protected note').join(' / ')}</span>{/if}

@@ -4,15 +4,36 @@ The values are in `ui/src/styles`. This file says what they are for.
 
 ## Idea
 
-A novelist looks at this for hours, often in the evening. So the text has the
+Somebody looks at this for hours, often in the evening. So the text has the
 strongest contrast on screen, everything around it is grey, and colour is kept
 for what can be pressed or is selected.
 
+It is an ordinary note program first. Books have their own page and their own
+tools, and those stay inside the book.
+
+## Frame
+
+- The window has no title bar of the system on Windows and Linux. The strip at
+  the top holds the search, the tabs and the window's buttons; its empty parts
+  move the window. A Mac keeps its own title bar.
+- Tools, tree and strip share one ground, the frame. The page lies on it with a
+  rounded corner, and the tab in front is of a piece with the page.
+- The bar at the left is 48 pixels wide and always there, so that nothing is out
+  of reach while the tree is hidden: notes above, the program itself below.
+- A page stays as it is in a tab behind: its place in the text, the caret and what
+  can be undone.
+- The buttons of the window are 46 pixels wide with signs of 10, as Windows draws
+  them. Only the one that closes turns red.
+
 ## Colour
 
-- **Greys** (`tokens.css`): one family with a trace of the accent's hue. The tree
+- **Greys** (`tokens.css`): one family with a trace of the accent's hue. The frame
   is a step darker than the page, menus and the side panel a step apart from it.
   Nothing is pure white or pure black.
+- **Light and dark** have their own values, neither is computed from the other.
+  The sun or moon in the bar at the left switches, the settings can also follow
+  the system. `desktop/src/frame.rs` gives Windows the matching colours for the
+  edge of the window.
 - **Accent** (`accents.css`): one for the whole app, chosen in the settings. Pine
   is the default; slate, ink blue, mulberry and graphite are the others. It is for
   the main button, focus, links, the caret and selections. No area larger than a
@@ -28,30 +49,32 @@ for what can be pressed or is selected.
 and both themes. The web clipper copies the same values, and its test compares
 them.
 
-Tried and rejected: a saturated yellow around a white page, and an interface that
-takes on the colour of the open book.
+Tried and rejected: a saturated yellow around a white page, an interface that
+takes on the colour of the open book, and a first page that is a shelf of books.
 
 ## Type
 
 - Interface: Archivo, 12 to 32 pixels in steps of about 1.14. Weight 400 for
   text, 560 for controls, 640 for headings.
-- Manuscript: Literata at 19 pixels, 1.7 lines, 66 characters. The writer can
-  choose six other faces, the size, the spacing and the width.
-- Chinese and Japanese fall back to the serif faces of the system in the
-  manuscript and to its sans faces in the interface.
+- Texts: Literata at 19 pixels, 1.7 lines, 66 characters. Six other faces, the
+  size, the spacing and the width can be chosen. Paragraphs have space between
+  them; in a book their first line is indented instead.
+- Chinese and Japanese fall back to the serif faces of the system in texts and to
+  its sans faces in the interface.
 
 ## Shape
 
-Corners of 2 to 6 pixels. Rows and hairlines instead of boxes and cards. Only
-what floats has a shadow: menus, dialogs, the bar above a selection. Rows in the
-tree are 30 pixels high, buttons 34.
+Corners of 4 pixels on small things, 6 on buttons, fields and rows, 10 on what
+floats and on the page. Rows and hairlines instead of boxes and cards. Only what
+floats has a shadow: menus, dialogs, the bar above a selection. Rows in the tree
+are 30 pixels high, buttons 34. Every line of a list has the icon of its note.
 
 ## Motion
 
 140 ms for a change of colour, 220 ms for a change of place, nothing with reduced
 motion. Nothing moves by itself.
 
-## The strip
+## The manuscript strip
 
 The manuscript is drawn as a strip, one piece for each chapter, as long as the
 chapter and darker the more finished it is. Above the page it is three pixels

@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { beforeClosing, call, desktop, fillScreen, onEvent, onSignedOut, reason, session, setWindowTheme } from './lib/api';
+  import { untrack } from 'svelte';
+  import { beforeClosing, call, desktop, onEvent, onSignedOut, reason, session } from './lib/api';
   import { commands } from './lib/commands';
+  import { fillScreen, frameless, setWindowTheme } from './lib/frame.svelte';
   import { library } from './lib/state/library.svelte';
   import { sessions } from './lib/state/session.svelte';
   import { FACES, settings } from './lib/state/settings.svelte';
+  import { theme } from './lib/state/theme.svelte';
   import { toasts } from './lib/state/toasts.svelte';
   import { workspace } from './lib/state/workspace.svelte';
-  import type { LibraryEvent, Note } from './lib/types';
+  import type { LibraryEvent } from './lib/types';
   import AskHost from './lib/ui/AskHost.svelte';
   import Button from './lib/ui/Button.svelte';
   import MenuHost from './lib/ui/MenuHost.svelte';
@@ -15,6 +18,7 @@
   import Toasts from './lib/ui/Toasts.svelte';
   import Shell from './views/Shell.svelte';
   import SignIn from './views/SignIn.svelte';
+  import WindowButtons from './views/WindowButtons.svelte';
 
   let phase = $state<'starting' | 'ready' | 'signed-out' | 'failed'>('starting');
   let problem = $state('');
@@ -36,12 +40,7 @@
           await settings.flush();
         });
         started = true;
-        const last = settings.all.lastNote;
-        if (last) {
-          const note = await call<Note>('note.get', { id: last }).catch(() => null);
-          if (note && !note.trashed) workspace.open(last);
-          else settings.set('lastNote', null);
-        }
+        await workspace.restore(settings.all.tabs, settings.all.tab);
       }
       phase = 'ready';
     } catch (e) {
@@ -90,13 +89,10 @@
 
   // Theme, accent and type are set on the document, so that dialogs in the
   // browser's top layer have them too.
-  const system = matchMedia('(prefers-color-scheme: dark)');
-  let systemDark = $state(system.matches);
-  system.onchange = () => (systemDark = system.matches);
   $effect(() => {
-    const { theme, accent, face, size, leading, measure } = settings.all;
+    const { accent, face, size, leading, measure } = settings.all;
     const root = document.documentElement;
-    root.dataset.theme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+    root.dataset.theme = theme.dark ? 'dark' : 'light';
     root.dataset.accent = accent;
     root.style.setProperty('--face', FACES[face].css);
     root.style.setProperty('--text-size', `${size * FACES[face].scale}px`);
@@ -106,6 +102,17 @@
 
   $effect(() => {
     if (phase === 'ready') void setWindowTheme(settings.all.theme);
+  });
+
+  // The next start opens the same notes.
+  $effect(() => {
+    if (phase !== 'ready') return;
+    const open = workspace.tabs.filter((tab) => tab.noteId);
+    const [ids, front] = [open.map((tab) => tab.noteId!), Math.max(0, open.indexOf(workspace.tab))];
+    untrack(() => {
+      settings.set('tabs', ids);
+      settings.set('tab', front);
+    });
   });
 
   let full = false;
@@ -169,6 +176,9 @@
 <svelte:document {onfullscreenchange} />
 <svelte:window {onkeydown} {oncontextmenu} onpointerdown={touch} onkeyup={touch} ondragover={keepWindow} ondrop={keepWindow} />
 
+{#if phase !== 'ready' && frameless}
+  <div class="strip" data-shell data-tauri-drag-region><WindowButtons /></div>
+{/if}
 {#if phase === 'ready'}
   <Shell />
 {:else if phase === 'signed-out'}
@@ -187,6 +197,13 @@
 <Tooltip />
 
 <style>
+  .strip {
+    position: fixed;
+    inset: 0 0 auto;
+    display: flex;
+    justify-content: flex-end;
+    height: var(--strip);
+  }
   main {
     display: grid;
     align-content: center;

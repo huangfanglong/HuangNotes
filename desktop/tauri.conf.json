@@ -18,6 +18,7 @@
         "height": 860,
         "minWidth": 400,
         "minHeight": 400,
+        "decorations": false,
         "dragDropEnabled": false,
         "visible": false
       }
@@ -43,7 +44,7 @@
     "targets": ["nsis", "dmg", "deb", "appimage"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "category": "Productivity",
-    "shortDescription": "Novels and notes",
+    "shortDescription": "Notes",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": { "installMode": "currentUser" }

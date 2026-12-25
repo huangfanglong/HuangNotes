@@ -1,8 +1,9 @@
-/** What the writer can do from the keyboard and the switcher. */
-import { call } from './api';
+/** What can be done from the keyboard, the bar at the side and the switcher. */
+import { call, desktop } from './api';
 import { library } from './state/library.svelte';
 import { sessions } from './state/session.svelte';
 import { settings } from './state/settings.svelte';
+import { theme } from './state/theme.svelte';
 import { attempt, toasts } from './state/toasts.svelte';
 import { workspace } from './state/workspace.svelte';
 import type { Kind } from './types';
@@ -18,26 +19,31 @@ export interface Command {
   run: () => unknown;
 }
 
-/** Where a new note goes: next to a page of text, inside anything that holds notes. */
+/** Where a new note goes: into a note that holds others, otherwise next to it. */
 function target(): { parent: string; after?: string } {
   const id = workspace.noteId;
-  if (!id) return { parent: settings.all.shelf };
+  if (!id) return { parent: library.shelf };
   const session = sessions.get(id);
-  if (session?.note?.kind === 'book') return { parent: id };
+  // After a chapter comes the next one, even if it has scenes.
+  if (session?.note?.kind === 'book' || (!session?.chapter && library.find(id)?.hasChildren)) return { parent: id };
   const parent = workspace.selected?.split('/').at(-2) ?? session?.note?.places[0]?.at(-1)?.id;
   return { parent: parent ?? 'root', after: id };
 }
 
 const make = (kind: Kind) => () => {
-  const { parent, after } = kind === 'book' ? { parent: 'root', after: undefined } : target();
+  const { parent, after } = target();
   return attempt(() => workspace.create(parent, kind, after));
 };
 
 const inBook = () => workspace.book !== null;
 const onNote = () => workspace.pane.view.name === 'note';
+const onText = () => onNote() && sessions.get(workspace.noteId!)?.note?.kind === 'text';
 
-export async function newInside(): Promise<void> {
-  await attempt(() => workspace.create(workspace.noteId ?? settings.all.shelf));
+/** Browsers keep these keys for their own tabs. */
+const own = (keys: string) => (desktop ? keys : undefined);
+
+async function newInside(): Promise<void> {
+  await attempt(() => workspace.create(workspace.noteId ?? library.shelf));
 }
 
 /** Stores the text as it is now under a name of its own. */
@@ -63,22 +69,26 @@ export async function lockNotes(): Promise<void> {
   await attempt(() => call('protect.lock'));
 }
 
-export function toggleFocus(): void {
-  workspace.focus = !workspace.focus;
-}
-
-export const commands: Command[] = [
-  { label: 'New note', icon: 'note-pencil', shortcut: 'Mod+N', words: 'chapter scene create', run: make('text') },
-  { label: 'New note inside this one', icon: 'plus', shortcut: 'Mod+Shift+N', words: 'child scene', run: newInside },
-  { label: 'New book', icon: 'book', words: 'novel manuscript create', run: () => ask.newBook() },
-  { label: 'New spreadsheet', icon: 'table', run: make('sheet') },
-  { label: 'New mind map', icon: 'tree-structure', run: make('mindmap') },
-  { label: 'New sketch', icon: 'scribble-loop', words: 'drawing diagram', run: make('sketch') },
-  { label: 'New relation map', icon: 'graph', words: 'characters connections', run: make('map') },
-  { label: 'Import a manuscript or notes', icon: 'download-simple', words: 'word docx epub markdown', run: () => ask.importFiles() },
-  { label: 'Go to a note', icon: 'magnifying-glass', shortcut: 'Mod+K', run: () => (workspace.switcher = true) },
-  { label: 'Search all text', icon: 'magnifying-glass', shortcut: 'Mod+Shift+F', words: 'find', run: () => ask.search() },
-  {
+export const actions = {
+  newNote: { label: 'New note', icon: 'note-pencil', shortcut: 'Mod+N', words: 'create page chapter scene', run: make('text') },
+  newInside: { label: 'New note inside this one', icon: 'plus', shortcut: 'Mod+Shift+N', words: 'child create', run: newInside },
+  newSheet: { label: 'New spreadsheet', icon: 'table', words: 'table create', run: make('sheet') },
+  newMindmap: { label: 'New mind map', icon: 'tree-structure', words: 'create', run: make('mindmap') },
+  newSketch: { label: 'New sketch', icon: 'scribble-loop', words: 'drawing diagram create', run: make('sketch') },
+  newMap: { label: 'New relation map', icon: 'graph', words: 'connections characters create', run: make('map') },
+  newBook: { label: 'New book', icon: 'book', words: 'novel manuscript create', run: () => ask.newBook() },
+  importFiles: { label: 'Import', icon: 'download-simple', words: 'files folder word docx epub markdown html manuscript', run: () => ask.importFiles() },
+  goTo: { label: 'Go to a note', icon: 'paper-plane-tilt', shortcut: 'Mod+K', words: 'open jump', run: () => (workspace.switcher = true) },
+  search: { label: 'Search all text', icon: 'magnifying-glass', shortcut: 'Mod+Shift+F', words: 'find', run: () => ask.search() },
+  recent: { label: 'Recent notes', icon: 'clock', words: 'start home last edited', run: () => workspace.visit({ name: 'recent' }) },
+  newTab: { label: 'New tab', icon: 'tabs', shortcut: own('Mod+T'), run: () => workspace.add() },
+  closeTab: { label: 'Close this tab', icon: 'x', shortcut: own('Mod+W'), run: () => workspace.shut() },
+  reopenTab: { label: 'Open the closed tab again', icon: 'arrow-u-up-left', shortcut: own('Mod+Shift+T'), when: () => workspace.reopens, run: () => workspace.reopen() },
+  nextTab: { label: 'Next tab', icon: 'arrow-right', shortcut: own('Mod+Tab'), when: () => workspace.tabs.length > 1, run: () => workspace.cycle(1) },
+  lastTab: { label: 'Previous tab', icon: 'arrow-left', shortcut: own('Mod+Shift+Tab'), when: () => workspace.tabs.length > 1, run: () => workspace.cycle(-1) },
+  back: { label: 'Back', icon: 'arrow-left', shortcut: 'Alt+ArrowLeft', run: () => workspace.pane.step('back') },
+  forward: { label: 'Forward', icon: 'arrow-right', shortcut: 'Alt+ArrowRight', run: () => workspace.pane.step('forward') },
+  replace: {
     label: 'Find and replace in this book',
     icon: 'arrows-clockwise',
     shortcut: 'Mod+Shift+R',
@@ -86,20 +96,30 @@ export const commands: Command[] = [
     when: inBook,
     run: () => workspace.show({ name: 'find', id: workspace.book!.id }),
   },
-  { label: 'Read this book', icon: 'book-open-text', shortcut: 'Mod+Shift+E', words: 'preview', when: inBook, run: () => workspace.show({ name: 'read', id: workspace.book!.id }) },
-  { label: 'Export this book', icon: 'export', words: 'epub word pdf print', when: inBook, run: () => ask.exportNote(workspace.book!.id) },
-  { label: 'Only the page', icon: 'corners-out', shortcut: 'F11', words: 'focus full screen distraction', when: onNote, run: toggleFocus },
-  { label: 'Dim other paragraphs', icon: 'article', words: 'focus', run: () => settings.set('dim', !settings.all.dim) },
-  { label: 'Hold the line in place', icon: 'arrows-in-line-vertical', words: 'typewriter', run: () => settings.set('typewriter', !settings.all.typewriter) },
-  { label: 'Keep a version', icon: 'clock-counter-clockwise', shortcut: 'Mod+S', words: 'save history snapshot', when: onNote, run: keepVersion },
-  { label: 'Show connections', icon: 'graph', words: 'graph relations links', when: onNote, run: () => workspace.show({ name: 'graph', id: workspace.noteId! }) },
-  { label: 'Side panel', icon: 'sidebar-simple', shortcut: 'Mod+Alt+B', words: 'details history links comments', run: () => settings.set('aside', !settings.all.aside) },
-  { label: 'Tree', icon: 'sidebar-simple', shortcut: 'Mod+B', words: 'sidebar', when: () => !document.activeElement?.closest('.ProseMirror'), run: () => settings.set('sidebar', !settings.all.sidebar) },
-  { label: 'Back', icon: 'arrow-left', shortcut: 'Alt+ArrowLeft', run: () => workspace.pane.step('back') },
-  { label: 'Forward', icon: 'arrow-right', shortcut: 'Alt+ArrowRight', run: () => workspace.pane.step('forward') },
-  { label: 'Sync now', icon: 'arrows-clockwise', when: () => library.remotes.length > 0, run: () => attempt(() => call('sync.now')) },
-  { label: 'Lock protected notes', icon: 'lock-simple', when: () => library.protection === 'unlocked', run: lockNotes },
-  { label: 'Unlock protected notes', icon: 'lock-simple-open', when: () => library.protection === 'locked', run: () => ask.unlock() },
-  { label: 'Trash', icon: 'trash', run: () => workspace.show({ name: 'trash' }) },
-  { label: 'Settings', icon: 'gear-six', shortcut: 'Mod+,', words: 'preferences sync telegram proton fonts', run: () => workspace.show({ name: 'settings' }) },
-];
+  read: { label: 'Read this book', icon: 'book-open-text', shortcut: 'Mod+Shift+E', words: 'preview', when: inBook, run: () => workspace.show({ name: 'read', id: workspace.book!.id }) },
+  exportBook: { label: 'Export this book', icon: 'export', words: 'epub word pdf print', when: inBook, run: () => ask.exportNote(workspace.book!.id) },
+  exportNote: { label: 'Export this note', icon: 'export', words: 'word markdown html pdf print', when: onText, run: () => ask.exportNote(workspace.noteId!) },
+  connections: { label: 'Show connections', icon: 'graph', words: 'map graph relations links', when: onNote, run: () => workspace.show({ name: 'graph', id: workspace.noteId! }) },
+  keep: { label: 'Keep a version', icon: 'clock-counter-clockwise', shortcut: 'Mod+S', words: 'save history snapshot', when: onNote, run: keepVersion },
+  focus: { label: 'Focus mode', icon: 'corners-out', shortcut: 'F11', words: 'only the page full screen distraction', when: onNote, run: () => (workspace.focus = !workspace.focus) },
+  dim: { label: 'Dim other paragraphs', icon: 'article', words: 'focus', run: () => settings.set('dim', !settings.all.dim) },
+  typewriter: { label: 'Typewriter scrolling', icon: 'arrows-in-line-vertical', words: 'hold the line in place', run: () => settings.set('typewriter', !settings.all.typewriter) },
+  tree: {
+    label: 'Show or hide the tree',
+    icon: 'sidebar-simple',
+    shortcut: 'Mod+B',
+    words: 'sidebar',
+    when: () => !document.activeElement?.closest('.ProseMirror'),
+    run: () => settings.set('sidebar', !settings.all.sidebar),
+  },
+  aside: { label: 'Show or hide the side panel', icon: 'info', shortcut: 'Mod+Alt+B', words: 'details history links comments', run: () => settings.set('aside', !settings.all.aside) },
+  dark: { label: 'Dark mode', icon: 'moon', words: 'theme night colours', when: () => !theme.dark, run: () => theme.toggle() },
+  light: { label: 'Light mode', icon: 'sun', words: 'theme day colours', when: () => theme.dark, run: () => theme.toggle() },
+  sync: { label: 'Sync now', icon: 'arrows-clockwise', when: () => library.remotes.length > 0, run: () => attempt(() => call('sync.now')) },
+  lock: { label: 'Lock protected notes', icon: 'lock-simple', when: () => library.protection === 'unlocked', run: lockNotes },
+  unlock: { label: 'Unlock protected notes', icon: 'lock-simple-open', when: () => library.protection === 'locked', run: () => ask.unlock() },
+  trash: { label: 'Trash', icon: 'trash', run: () => workspace.visit({ name: 'trash' }) },
+  settings: { label: 'Settings', icon: 'gear-six', shortcut: 'Mod+,', words: 'preferences sync telegram proton fonts', run: () => workspace.visit({ name: 'settings' }) },
+} satisfies Record<string, Command>;
+
+export const commands: Command[] = Object.values(actions);

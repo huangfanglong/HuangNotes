@@ -38,6 +38,8 @@
   const written = $derived(Math.max(0, added - removed));
   const goal = $derived(settings.all.dailyGoal);
   const text = $derived(session.note?.kind === 'text');
+  /** Counted for those who write a book or have set themselves a goal. */
+  const counts = $derived(session.chapter || goal > 0);
 
   function choose(event: MouseEvent) {
     const now = session.meta.status;
@@ -49,27 +51,31 @@
   }
 </script>
 
-<footer>
-  <div class="line">
-  {#if text}
-    <span class="numeral">
-      {pane.selected ? `${number(pane.selected)} of ` : ''}{plural(session.words, 'word')}{#if session.meta.goal}<span class="quiet">
-          / {number(session.meta.goal)}</span
-        >{/if}
-    </span>
-    {#if session.chapter}
-      <button type="button" onclick={choose}><StatusMark status={session.meta.status} /> {statusLabel(session.meta.status)}</button>
-    {/if}
-  {/if}
-  <span class="space"></span>
-  <span class="numeral" {@attach tip(`${number(added)} words written, ${number(removed)} taken out`)}>
-    Today {number(written)}{#if goal}<span class="quiet"> / {number(goal)}</span>{/if}
-  </span>
-  {#if session.chapter && outline?.words}
-    <span class="numeral book">Book {number(outline.words)} words, {plural(pages(outline.words), 'page')}</span>
-  {/if}
-  </div>
-</footer>
+{#if text || counts}
+  <footer>
+    <div class="line">
+      {#if text}
+        <span class="numeral">
+          {pane.selected ? `${number(pane.selected)} of ` : ''}{plural(session.words, 'word')}{#if session.meta.goal}<span class="quiet">
+              / {number(session.meta.goal)}</span
+            >{/if}
+        </span>
+        {#if session.chapter}
+          <button type="button" onclick={choose}><StatusMark status={session.meta.status} /> {statusLabel(session.meta.status)}</button>
+        {/if}
+      {/if}
+      <span class="space"></span>
+      {#if counts}
+        <span class="numeral" {@attach tip(`${number(added)} words written, ${number(removed)} taken out`)}>
+          Today {number(written)}{#if goal}<span class="quiet"> / {number(goal)}</span>{/if}
+        </span>
+      {/if}
+      {#if session.chapter && outline?.words}
+        <span class="numeral book">Book {number(outline.words)} words, {plural(pages(outline.words), 'page')}</span>
+      {/if}
+    </div>
+  </footer>
+{/if}
 
 <style>
   footer {

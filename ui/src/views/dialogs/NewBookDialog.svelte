@@ -10,7 +10,7 @@
   import Swatches from '../../lib/ui/Swatches.svelte';
   import Toggle from '../../lib/ui/Toggle.svelte';
 
-  let { onclose }: { onclose: () => void } = $props();
+  let { parent, after, onclose }: { parent: string; after?: string; onclose: () => void } = $props();
 
   // A colour that no book has yet makes the new one easy to tell apart.
   const taken = new Set((library.children.get('root') ?? []).map((row) => row.color));
@@ -28,7 +28,8 @@
     await attempt(async () => {
       const name = author.trim();
       if (name) await call('setting.set', { key: 'author', value: name });
-      const book = await library.create('root', 'book', title.trim() || 'Untitled book', {
+      const book = await library.create(parent, 'book', title.trim() || 'Untitled book', {
+        place: after ? { after } : 'last',
         meta: { color: cloth, ...(name && { author: name }) },
       });
       const first = await library.create(book, 'text', 'Chapter 1');
@@ -38,7 +39,7 @@
         await library.create(notes, 'text', 'Places', { meta: { icon: 'map-pin' } });
         await library.create(notes, 'text', 'Research', { meta: { icon: 'lightbulb' } });
       }
-      await library.load(['root', book]);
+      await library.load([parent, book]);
       onclose();
       workspace.open(first);
     });

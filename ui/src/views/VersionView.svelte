@@ -99,7 +99,7 @@
 </div>
 
 <div class="page" data-scroller>
-  <div class="manuscript" data-paragraphs={settings.all.paragraphs}>
+  <div class="manuscript" data-paragraphs={settings.paragraphs(session.chapter)} data-divider={session.chapter ? 'scene' : 'line'}>
     {#if show === 'text' || !prose}
       {#if doc && prose}<StaticDoc node={doc} />
       {:else if doc && kind !== 'map'}<NotePicture {kind} content={doc} title={session.title} rows={60} />

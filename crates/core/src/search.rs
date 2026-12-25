@@ -29,6 +29,8 @@ pub struct Found {
     pub id: String,
     pub title: String,
     pub kind: String,
+    pub has_children: bool,
+    pub icon: Option<String>,
     pub words: u32,
     pub edited_at: i64,
     pub path: Vec<Crumb>,
@@ -317,8 +319,8 @@ impl Library {
     }
 
     fn found(&self, db: &Connection, key: Option<&Keyring>, hit: Hit, words: Option<&[Vec<char>]>) -> Result<Found> {
-        let mut above = path(db, key, &hit.id)?;
-        above.pop();
+        let mut path = path(db, key, &hit.id)?;
+        let Crumb { has_children, icon, .. } = path.pop().unwrap_or_default();
         let excerpt = match words {
             Some(words) => match self.load(db, &hit.id) {
                 Ok(Some((content, _))) => excerpt(&searchable(&hit.kind, &content), words),
@@ -331,9 +333,11 @@ impl Library {
             id: hit.id,
             title,
             kind: hit.kind,
+            has_children,
+            icon,
             words: hit.words,
             edited_at: hit.edited_at,
-            path: above,
+            path,
             excerpt,
         })
     }
@@ -502,6 +506,9 @@ mod tests {
         assert_eq!(lib.search("wind", &inside).unwrap().len(), 1);
         lib.rename(&a, "Gale").unwrap();
         assert_eq!(lib.quick("gal", 10).unwrap()[0].path[0].title, "Book");
+        lib.set_meta(&book, json!({"icon": "feather"}).as_object().unwrap()).unwrap();
+        let found = lib.quick("book", 10).unwrap().remove(0);
+        assert_eq!((found.icon.as_deref(), found.has_children), (Some("feather"), true));
         assert!(lib.quick("one", 10).unwrap().is_empty());
         lib.remove(&a, &book).unwrap();
         assert_eq!(titles(&lib, "wind"), ["Two"]);

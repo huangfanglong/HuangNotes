@@ -100,7 +100,7 @@
       <section>
         <div class="note">
           <input type="checkbox" checked={all} aria-label="All in {result.title}" onchange={(e) => toggleNote(result, e.currentTarget.checked)} />
-          <button type="button" onclick={() => workspace.open(result.id, { beside: true, jump: text })}>{result.title || 'Untitled'}</button>
+          <button type="button" onclick={() => workspace.open(result.id, { where: 'beside', jump: text })}>{result.title || 'Untitled'}</button>
           <span class="quiet numeral">{result.hits.length}</span>
         </div>
         <ul>

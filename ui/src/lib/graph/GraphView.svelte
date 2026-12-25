@@ -196,7 +196,7 @@
     return field && dotAt(field.dots, viewport.under(event), 5 / k, dotScale(k) / k);
   }
 
-  const open = (note: string, beside = false) => workspace.open(note, { beside });
+  const open = (note: string, beside = false) => workspace.open(note, { where: beside ? 'beside' : 'here' });
   const centre = (note: string) => workspace.show({ name: 'graph', id: note });
 
   function onpointerdown(event: PointerEvent) {

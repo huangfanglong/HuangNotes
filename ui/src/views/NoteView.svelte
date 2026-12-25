@@ -2,13 +2,18 @@
   import type { Component } from 'svelte';
   import { call, reason } from '../lib/api';
   import TextEditor from '../lib/editor/TextEditor.svelte';
+  import { listIcon } from '../lib/icons';
+  import { library } from '../lib/state/library.svelte';
   import type { NoteSession } from '../lib/state/session.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace, type Pane } from '../lib/state/workspace.svelte';
   import type { DocNode, Kind } from '../lib/types';
   import Button from '../lib/ui/Button.svelte';
   import { ask } from '../lib/ui/dialogs.svelte';
+  import Icon from '../lib/ui/Icon.svelte';
+  import { tip } from '../lib/ui/tip.svelte';
   import BookView from './BookView.svelte';
+  import Inside from './Inside.svelte';
   import VersionView from './VersionView.svelte';
 
   let { session, pane, active }: { session: NoteSession; pane: Pane; active: boolean } = $props();
@@ -53,7 +58,26 @@
   }
 
   const scene = $derived(session.meta.sceneBreak ?? '* * *');
+  /** Holds others, so they are shown below its text. A chapter's scenes are not. */
+  const holds = $derived(!session.chapter && !!library.children.get(session.id)?.length);
+  $effect(() => {
+    if (!library.children.has(session.id)) void attempt(() => library.load([session.id]));
+  });
+  const icon = $derived(listIcon({ kind: kind ?? '', icon: session.meta.icon, hasChildren: holds }));
 </script>
+
+{#snippet sign(size: number)}
+  <button
+    type="button"
+    class="sign"
+    aria-label="Change the icon"
+    disabled={note?.trashed}
+    onclick={() => ask.icon(session.meta.icon ?? null, (icon) => session.set({ icon }))}
+    {@attach tip('Change the icon')}
+  >
+    <Icon name={icon} {size} />
+  </button>
+{/snippet}
 
 {#snippet title()}
   <textarea
@@ -100,13 +124,17 @@
   {:else if kind === 'book'}
     <BookView {session} {title} />
   {:else if kind === 'text'}
-    <div class="page" data-scroller style:--scene-break="'{scene.replace(/['\\]/g, '\\$&')}'">
-      <div class="head manuscript">{@render title()}</div>
+    <div class={['page', { holds }]} data-scroller style:--scene-break="'{scene.replace(/['\\]/g, '\\$&')}'">
+      <div class={['head', 'manuscript', { chapter: session.chapter }]}>
+        {#if !session.chapter}{@render sign(24)}{/if}
+        {@render title()}
+      </div>
       <TextEditor
         id={session.id}
         content={session.content}
         version={session.version}
         readonly={note.trashed}
+        inBook={session.chapter}
         {onedit}
         oncount={(count) => {
           session.words = count.words;
@@ -115,10 +143,11 @@
         }}
         bind:editor={pane.editor}
       />
+      {#if holds}<div class="inside manuscript"><Inside {session} /></div>{/if}
     </div>
   {:else}
     <div class="tool">
-      <div class="bar">{@render title()}</div>
+      <div class="bar">{@render sign(20)}{@render title()}</div>
       <div class="canvas">
         {#if session.version}
           {const load = $derived(kind && TOOLS[kind])}
@@ -149,8 +178,31 @@
     overscroll-behavior: contain;
   }
   .head {
+    display: flex;
     flex: none;
-    padding: 9vh var(--gutter) 0.9em;
+    align-items: flex-start;
+    padding: clamp(24px, 5vh, 56px) var(--gutter) 0.8em;
+  }
+  .head.chapter {
+    padding-top: 9vh;
+  }
+  .sign {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border-radius: var(--r-2);
+    color: var(--ink-3);
+  }
+  .sign:hover:not(:disabled) {
+    background: var(--panel);
+    color: var(--ink);
+  }
+  /* In the margin, so that the title begins where the text does. A narrow page
+     has less of a margin, and the title makes room. */
+  .head .sign {
+    margin: 0.06em 6px 0 max(-42px, 6px - var(--gutter));
   }
   .title {
     display: block;
@@ -185,12 +237,28 @@
     min-height: 0;
   }
   .bar {
+    display: flex;
     flex: none;
-    padding: 4px 20px 10px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 20px 8px 12px;
   }
   .bar .title {
+    padding: 0;
     font-size: var(--t-5);
     letter-spacing: 0;
+  }
+  /* Short texts of notes that hold others don't push them off the screen. */
+  .holds :global(.editor) {
+    flex: none;
+  }
+  .holds :global(.ProseMirror) {
+    min-height: 5em;
+    padding-bottom: 2.4em;
+  }
+  .inside {
+    flex: none;
+    padding: 0 var(--gutter) 80px;
   }
   .canvas {
     position: relative;

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { desktop, importFrom } from '../../lib/api';
   import { library } from '../../lib/state/library.svelte';
   import { attempt } from '../../lib/state/toasts.svelte';
@@ -11,7 +10,7 @@
 
   let { parent, onclose }: { parent: string; onclose: () => void } = $props();
 
-  let asBook = $state(untrack(() => parent === 'root'));
+  let asBook = $state(false);
   let busy = $state(false);
   let report = $state.raw<ImportReport | null>(null);
 
@@ -42,12 +41,12 @@
     <fieldset disabled={busy}>
       <legend class="hidden-label">What it becomes</legend>
       <label>
-        <input type="radio" checked={asBook} onchange={() => (asBook = true)} />
-        <span><strong>A manuscript</strong><span class="quiet">Each file becomes a book. Its headings become chapters.</span></span>
-      </label>
-      <label>
         <input type="radio" checked={!asBook} onchange={() => (asBook = false)} />
         <span><strong>Notes</strong><span class="quiet">Each file becomes one note{desktop ? ', and a folder keeps its order and its links' : ''}.</span></span>
+      </label>
+      <label>
+        <input type="radio" checked={asBook} onchange={() => (asBook = true)} />
+        <span><strong>Books</strong><span class="quiet">Each file becomes a book. Its headings become chapters.</span></span>
       </label>
     </fieldset>
   {/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { noteIcon } from '../icons';
+  import { listIcon } from '../icons';
   import type { GraphNode } from '../types';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -25,7 +25,7 @@
 
 <section aria-label={nameOf(note)}>
   <header>
-    <Icon name={note.locked ? 'lock-simple' : (noteIcon(note) ?? 'file-text')} />
+    <Icon name={note.locked ? 'lock-simple' : listIcon(note)} />
     <h2>{nameOf(note)}</h2>
     <IconButton icon="x" label="Close" onclick={onclose} />
   </header>

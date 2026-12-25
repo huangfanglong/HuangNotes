@@ -262,25 +262,6 @@ export async function saveBackup(): Promise<boolean> {
   return true;
 }
 
-/** The title bar of the desktop app follows the theme of the interface. */
-export async function setWindowTheme(theme: 'system' | 'light' | 'dark'): Promise<void> {
-  if (!desktop) return;
-  const { getCurrentWindow } = await import('@tauri-apps/api/window');
-  await getCurrentWindow().setTheme(theme === 'system' ? null : theme);
-}
-
-/** Fills the screen with the app, or gives it back. */
-export async function fillScreen(on: boolean): Promise<void> {
-  if (desktop) {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().setFullscreen(on);
-  } else if (on) {
-    await document.documentElement.requestFullscreen();
-  } else if (document.fullscreenElement) {
-    await document.exitFullscreen();
-  }
-}
-
 /** Opens a web address in the user's browser. */
 export async function openOutside(url: string): Promise<void> {
   if (!/^(https?:|mailto:)/i.test(url)) return;

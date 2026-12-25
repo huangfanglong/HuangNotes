@@ -1,14 +1,14 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
   import { PICTURES, addMedia, call } from '../lib/api';
-  import { noteIcon } from '../lib/icons';
+  import { listIcon } from '../lib/icons';
   import { kindsMenu, removeRow } from '../lib/rowmenu';
   import { library } from '../lib/state/library.svelte';
   import { outlines, type Outline } from '../lib/state/outline.svelte';
   import type { NoteSession } from '../lib/state/session.svelte';
   import { settings } from '../lib/state/settings.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
-  import { workspace } from '../lib/state/workspace.svelte';
+  import { where, workspace } from '../lib/state/workspace.svelte';
   import type { OutlineRow, Row } from '../lib/types';
   import Button from '../lib/ui/Button.svelte';
   import Cover from '../lib/ui/Cover.svelte';
@@ -226,7 +226,7 @@
                     <button
                       type="button"
                       class="open"
-                      onclick={(e) => workspace.open(row.id, { beside: e.ctrlKey || e.metaKey })}
+                      onclick={(e) => workspace.open(row.id, { where: where(e) })}
                       onkeydown={(e) => {
                         const by = e.altKey ? { ArrowDown: 1, ArrowUp: -1 }[e.key] : undefined;
                         if (by) (e.preventDefault(), void shift(row, by));
@@ -258,7 +258,7 @@
                       openMenu(
                         e.currentTarget,
                         [
-                          { label: 'New below', icon: 'plus', items: kindsMenu(row.parent, row.id) },
+                          { label: 'New below', icon: 'plus', items: kindsMenu(row.parent, row.id, true) },
                           { label: 'New scene inside', icon: 'plus', run: () => attempt(() => workspace.create(row.id)) },
                           'line',
                           { label: 'Move up', shortcut: 'Alt+↑', run: () => shift(row, -1) },
@@ -286,12 +286,12 @@
         <h2 id="notes">Beside the manuscript</h2>
         {#each shelves as { shelf, notes } (shelf.id)}
           <div class="shelf">
-            <button type="button" class="open" onclick={(e) => workspace.open(shelf.id, { beside: e.ctrlKey || e.metaKey })}>{name(shelf)}</button>
+            <button type="button" class="open" onclick={(e) => workspace.open(shelf.id, { where: where(e) })}>{name(shelf)}</button>
             <ul>
               {#each notes as row (row.id)}
                 <li>
-                  <button type="button" onclick={(e) => workspace.open(row.id, { beside: e.ctrlKey || e.metaKey })}>
-                    <Icon name={noteIcon(row) ?? (row.hasChildren ? 'folder' : 'file-text')} size={17} />
+                  <button type="button" onclick={(e) => workspace.open(row.id, { where: where(e) })}>
+                    <Icon name={listIcon(row)} size={17} />
                     {name(row)}
                   </button>
                 </li>

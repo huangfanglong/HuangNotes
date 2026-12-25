@@ -9,8 +9,10 @@
     shortcut?: string;
     size?: number;
     on?: boolean;
+    /** Where its name appears. */
+    side?: 'below' | 'right';
   }
-  let { icon, label, shortcut, size = 18, on, ...rest }: Props = $props();
+  let { icon, label, shortcut, size = 18, on, side = 'below', ...rest }: Props = $props();
 </script>
 
 <button
@@ -18,7 +20,7 @@
   aria-label={label}
   aria-pressed={on}
   class={{ on }}
-  {@attach tip(label, shortcut && keys(shortcut))}
+  {@attach tip(label, shortcut && keys(shortcut), side === 'right')}
   {...rest}
 >
   <Icon name={icon} {size} />
@@ -49,9 +51,12 @@
     opacity: 0.38;
     background: none;
   }
-  :global([data-shell]) button:hover,
-  :global([data-shell]) button.on {
+  :global([data-shell]) button:hover:not(:disabled) {
     background: var(--side-over);
+    color: var(--ink);
+  }
+  :global([data-shell]) button.on {
+    background: var(--label) !important;
     color: var(--ink);
   }
 </style>

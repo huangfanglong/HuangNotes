@@ -2,7 +2,6 @@
   import { call } from '../lib/api';
   import { kindsMenu } from '../lib/rowmenu';
   import { library } from '../lib/state/library.svelte';
-  import { settings } from '../lib/state/settings.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
   import type { Found } from '../lib/types';
@@ -20,14 +19,14 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
 
-  const shelf = $derived(settings.all.shelf);
-  const book = $derived(shelf === 'root' ? null : library.find(shelf));
+  const { shelf, top } = $derived(library);
+  const name = $derived(top?.locked ? 'Protected note' : top?.title || 'Untitled');
 
   $effect(() => {
-    if (dialogs.searching) {
-      field?.focus();
-      field?.select();
-    }
+    if (!dialogs.searching || !field) return;
+    dialogs.searching = false;
+    field.focus();
+    field.select();
   });
 
   $effect(() => {
@@ -58,15 +57,12 @@
   }
 
   function add(event: MouseEvent) {
-    const parent = shelf;
     openMenu(
       event.currentTarget as HTMLElement,
       [
-        { label: 'Book', icon: 'book', run: () => ask.newBook() },
+        ...kindsMenu(shelf, undefined, library.inBook(`${shelf}/`)),
         'line',
-        ...kindsMenu(parent),
-        'line',
-        { label: 'Import', icon: 'download-simple', run: () => ask.importFiles(parent) },
+        { label: 'Import', icon: 'download-simple', run: () => ask.importFiles(shelf) },
       ],
       'right',
     );
@@ -74,26 +70,27 @@
 </script>
 
 <nav aria-label="Library">
-  <div class="top">
+  <div class="top" data-tauri-drag-region>
     <label class="search">
       <Icon name="magnifying-glass" size={16} />
       <input
         bind:this={field}
         bind:value={query}
         type="search"
-        placeholder={book ? 'Search this book' : 'Search'}
+        placeholder={top ? `Search in “${name}”` : 'Search'}
         aria-label="Search all text"
         spellcheck="false"
         {onkeydown}
       />
     </label>
-    <IconButton icon="plus" label="New" onclick={add} />
+    <IconButton icon="plus" label="Add" onclick={add} />
   </div>
 
-  {#if book}
-    <button type="button" class="shelf" onclick={() => settings.set('shelf', 'root')}>
-      <Icon name="caret-left" size={14} /><span>All notes</span>
-    </button>
+  {#if top}
+    <div class="shelf">
+      <IconButton icon="arrow-left" size={16} label="Show the whole tree" onclick={() => attempt(() => library.narrow('root'))} />
+      <button type="button" class={{ on: workspace.noteId === top.id }} onclick={() => workspace.open(top.id, { key: top.id })}>{name}</button>
+    </div>
   {/if}
 
   {#if found}
@@ -102,17 +99,7 @@
     <Tree top={shelf} />
   {/if}
 
-  <div class="foot">
-    <SyncLine />
-    <IconButton icon="trash" label="Trash" on={workspace.pane.view.name === 'trash'} onclick={() => workspace.show({ name: 'trash' })} />
-    <IconButton
-      icon="gear-six"
-      label="Settings"
-      shortcut="Mod+,"
-      on={workspace.pane.view.name === 'settings'}
-      onclick={() => workspace.show({ name: 'settings' })}
-    />
-  </div>
+  <SyncLine />
 </nav>
 
 <style>
@@ -123,9 +110,11 @@
   }
   .top {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 6px;
-    padding: 10px 10px 8px 12px;
+    gap: 4px;
+    height: var(--strip);
+    padding: 0 8px 0 4px;
   }
   .search {
     display: flex;
@@ -133,14 +122,17 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    height: 32px;
+    height: 30px;
     padding: 0 10px;
     border: 1px solid var(--side-line);
     border-radius: var(--r-2);
     color: var(--ink-2);
   }
+  .search:hover {
+    border-color: var(--line-strong);
+  }
   .search:focus-within {
-    border-color: var(--ink);
+    border-color: var(--accent);
     color: var(--ink);
   }
   input {
@@ -154,31 +146,34 @@
     outline: none;
   }
   input::placeholder {
-    color: var(--ink-2);
+    color: var(--ink-3);
   }
   input::-webkit-search-cancel-button {
     appearance: none;
   }
   .shelf {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    margin: 0 8px 2px;
-    padding: 0 8px;
-    border-radius: var(--r-2);
-    font-size: var(--t-2);
-    color: var(--ink-2);
-  }
-  .shelf:hover {
-    background: var(--side-over);
-    color: var(--ink);
-  }
-  .foot {
-    display: flex;
+    flex: none;
     align-items: center;
     gap: 2px;
-    padding: 6px 8px;
-    border-top: 1px solid var(--side-line);
+    margin: 2px 8px 4px 4px;
+  }
+  .shelf > button {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: var(--r-2);
+    font-weight: 600;
+    text-align: left;
+  }
+  .shelf > button:hover {
+    background: var(--side-over);
+  }
+  .shelf > button.on {
+    background: var(--label);
   }
 </style>

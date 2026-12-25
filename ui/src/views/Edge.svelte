@@ -23,7 +23,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { outlines, type Outline } from '../lib/state/outline.svelte';
-  import { workspace, type Pane } from '../lib/state/workspace.svelte';
+  import { where, workspace, type Pane } from '../lib/state/workspace.svelte';
   import { statusLabel } from '../lib/ui/StatusMark.svelte';
   import { tip } from '../lib/ui/tip.svelte';
   import { plural } from '../lib/words';
@@ -56,9 +56,11 @@
     return page * every;
   });
 
-  function open(row: OutlineRow) {
-    if (pane) document.getElementById(`part-${row.id}`)?.scrollIntoView({ block: 'start' });
-    else workspace.open(row.id);
+  function open(row: OutlineRow, event: MouseEvent) {
+    // The same book can be open for reading on two pages.
+    const page = (event.currentTarget as HTMLElement).closest('section');
+    if (pane) page?.querySelector(`[data-part="${row.id}"]`)?.scrollIntoView({ block: 'start' });
+    else workspace.open(row.id, { where: where(event) });
   }
 </script>
 
@@ -72,7 +74,7 @@
         style:flex-basis="{share}%"
         aria-label="{row.title || 'Untitled'}, {plural(row.words, 'word')}, {statusLabel(row.status)}"
         aria-current={row.id === current ? 'true' : undefined}
-        onclick={() => open(row)}
+        onclick={(e) => open(row, e)}
         {@attach tip(`${row.title || 'Untitled'}\n${plural(row.words, 'word')}, ${plural(pages, 'page')}${row.status ? `, ${statusLabel(row.status).toLowerCase()}` : ''}`)}
       ></button>
     {/each}

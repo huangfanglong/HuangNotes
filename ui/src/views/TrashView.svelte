@@ -1,6 +1,6 @@
 <script lang="ts">
   import { call } from '../lib/api';
-  import { noteIcon } from '../lib/icons';
+  import { listIcon } from '../lib/icons';
   import { library } from '../lib/state/library.svelte';
   import { attempt, toasts } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
@@ -60,7 +60,7 @@
     <ul>
       {#each notes ?? [] as note (note.id)}
         <li>
-          <Icon name={noteIcon(note) ?? 'file-text'} />
+          <Icon name={listIcon(note)} />
           <div>
             <button type="button" class="name" onclick={() => workspace.open(note.id)}>{name(note)}</button>
             <span class="quiet">

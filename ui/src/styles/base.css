@@ -114,6 +114,15 @@ a {
   }
 }
 
+/* The strip at the top moves the window, but not where something can be pressed.
+   Windows does the moving itself; elsewhere Tauri goes by the attribute. */
+[data-tauri-drag-region] {
+  app-region: drag;
+}
+:is(button, label, dialog, [role='tab'], [role='menu'], [data-over]) {
+  app-region: no-drag;
+}
+
 .numeral {
   font-variant-numeric: tabular-nums;
 }

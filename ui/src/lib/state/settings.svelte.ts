@@ -43,8 +43,8 @@ export interface Settings {
   leading: number;
   /** Characters in a line. */
   measure: number;
-  /** How paragraphs are told apart: like in a book, or by space. */
-  paragraphs: 'indent' | 'space';
+  /** Where the first line of a paragraph is indented. Elsewhere there is space between paragraphs. */
+  indent: 'books' | 'everywhere' | 'nowhere';
   justify: boolean;
   quotes: 'curly' | 'german' | 'french' | 'cjk' | 'straight';
   dashes: boolean;
@@ -60,9 +60,11 @@ export interface Settings {
   aside: boolean;
   asideTab: 'details' | 'links' | 'history' | 'comments';
   unfolded: string[];
-  /** The book the tree is narrowed to, or `root`. */
+  /** The note the tree is narrowed to, or `root`. */
   shelf: string;
-  lastNote: string | null;
+  /** The notes in the tabs, and which tab is in front. */
+  tabs: string[];
+  tab: number;
 }
 
 const DEFAULTS: Settings = {
@@ -72,7 +74,7 @@ const DEFAULTS: Settings = {
   size: 19,
   leading: 1.7,
   measure: 66,
-  paragraphs: 'indent',
+  indent: 'books',
   justify: false,
   quotes: 'curly',
   dashes: true,
@@ -86,7 +88,8 @@ const DEFAULTS: Settings = {
   asideTab: 'details',
   unfolded: [],
   shelf: 'root',
-  lastNote: null,
+  tabs: [],
+  tab: 0,
 };
 
 /** Choices for this device. Changes are stored a moment later. */
@@ -96,7 +99,15 @@ class SettingsStore {
 
   async load(): Promise<void> {
     const saved = await call<Partial<Settings> | null>('local.get', { key: 'interface' });
-    this.all = { ...DEFAULTS, ...saved };
+    // Settings of an older version that are no longer in use are dropped.
+    const known = Object.entries(saved ?? {}).filter(([name]) => name in DEFAULTS);
+    this.all = { ...DEFAULTS, ...Object.fromEntries(known) };
+  }
+
+  /** How paragraphs are told apart in a text of this kind. */
+  paragraphs(inBook: boolean): 'indent' | 'space' {
+    const { indent } = this.all;
+    return indent === 'everywhere' || (indent === 'books' && inBook) ? 'indent' : 'space';
   }
 
   set<K extends keyof Settings>(name: K, value: Settings[K]): void {

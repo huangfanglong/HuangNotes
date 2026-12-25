@@ -1,14 +1,13 @@
 <script lang="ts">
   import { call } from '../lib/api';
   import { ROWS } from '../lib/editor/paste';
-  import { rowIcon } from '../lib/icons';
+  import { listIcon } from '../lib/icons';
   import { removeRow, rowMenu } from '../lib/rowmenu';
   import { library, type TreeRow } from '../lib/state/library.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
-  import { workspace } from '../lib/state/workspace.svelte';
+  import { where, workspace, type Where } from '../lib/state/workspace.svelte';
   import type { Place } from '../lib/types';
   import Button from '../lib/ui/Button.svelte';
-  import { ask } from '../lib/ui/dialogs.svelte';
   import Icon from '../lib/ui/Icon.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
   import { openMenu } from '../lib/ui/menu.svelte';
@@ -58,10 +57,9 @@
     else if (at + LINE * 2 > box.scrollTop + box.clientHeight) box.scrollTop = at - box.clientHeight + LINE * 3;
   }
 
-  function open(item: TreeRow, event?: MouseEvent | KeyboardEvent) {
+  function open(item: TreeRow, where: Where) {
     cursor = null;
-    const beside = !!event && (event.ctrlKey || event.metaKey);
-    workspace.open(item.row.id, { key: item.key, beside });
+    workspace.open(item.row.id, { key: item.key, where });
   }
 
   const toggle = (item: TreeRow) => attempt(() => library.unfold(item.key, !item.open));
@@ -96,7 +94,7 @@
         if (item?.open) void toggle(item);
         else if (item) go(rows.findIndex((r) => r.key === item.key.slice(0, item.key.lastIndexOf('/'))));
         break;
-      case 'Enter': if (item) open(item, event); break;
+      case 'Enter': if (item) open(item, event.ctrlKey || event.metaKey ? 'tab' : 'here'); break;
       case 'F2': if (item && !item.row.locked) renaming = item.key; break;
       case 'Delete': if (item) { go(at + 1 < rows.length ? at + 1 : at - 1); void removeRow(item.row); } break;
       case 'ContextMenu':
@@ -175,8 +173,12 @@
 
 {#if loaded && !rows.length}
   <div class="empty">
-    <p>Nothing here yet.</p>
-    <Button icon="book" onclick={() => ask.newBook()}>New book</Button>
+    {#if top === 'root'}
+      <p>No notes yet.</p>
+    {:else}
+      <p>Nothing inside yet.</p>
+      <Button icon="note-pencil" onclick={() => attempt(() => workspace.create(top))}>New note</Button>
+    {/if}
   </div>
 {:else}
   <div
@@ -194,7 +196,6 @@
     <div class="all" style:height="{rows.length * LINE}px">
       {#each shown as item, i (item.key)}
         {const { row, key, depth } = $derived(item)}
-        {const icon = $derived(rowIcon(row))}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           id={rowId(key)}
@@ -209,9 +210,9 @@
           style:top="{(first + i) * LINE}px"
           style:--depth={depth}
           draggable={renaming !== key}
-          onclick={(e) => open(item, e)}
+          onclick={(e) => open(item, where(e))}
           ondblclick={() => row.hasChildren && void toggle(item)}
-          onauxclick={(e) => e.button === 1 && workspace.open(row.id, { key, beside: true })}
+          onauxclick={(e) => e.button === 1 && open(item, where(e))}
           oncontextmenu={(e) => {
             cursor = key;
             openMenu(e, menuFor(item));
@@ -235,7 +236,7 @@
           >
             <Icon name="caret-right" size={12} />
           </button>
-          {#if icon}<Icon name={icon} size={16} />{:else if item.room}<span class="room"></span>{/if}
+          <span class="icon"><Icon name={listIcon(row)} size={16} /></span>
           {#if renaming === key}
             <!-- svelte-ignore a11y_autofocus -->
             <input
@@ -355,9 +356,12 @@
   .fold.open :global(svg) {
     rotate: 90deg;
   }
-  .room {
-    width: 16px;
+  .icon {
     flex: none;
+    color: var(--ink-3);
+  }
+  .selected .icon {
+    color: inherit;
   }
   .title {
     flex: 1;

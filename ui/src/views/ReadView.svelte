@@ -64,7 +64,7 @@
       bind:this={text}
       class="manuscript"
       lang={book.language}
-      data-paragraphs={settings.all.paragraphs}
+      data-paragraphs={settings.paragraphs(true)}
       data-justify={settings.all.justify}
       style:--scene-break="'{book.sceneBreak.replace(/['\\]/g, '\\$&')}'"
     >
@@ -75,7 +75,7 @@
         {#if book.author}<p>{book.author}</p>{/if}
       </div>
       {#each book.parts as part, i (`${i} ${part.id}`)}
-        <section id="part-{part.id}" class={{ chapter: part.title }}>
+        <section data-part={part.id} class={{ chapter: part.title }}>
           {#if part.title}
             <svelte:element this={part.level > 1 ? 'h3' : 'h2'} class="heading">
               {part.title}

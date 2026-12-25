@@ -7,7 +7,7 @@ export function nameOf(note: { title: string; locked?: boolean }): string {
 
 export const KINDS: Record<Kind, string> = {
   root: '',
-  text: 'Text',
+  text: 'Note',
   book: 'Book',
   sheet: 'Spreadsheet',
   mindmap: 'Mind map',

@@ -12,7 +12,7 @@
   import { Viewport } from '../graph/board/viewport.svelte';
   import { WAYS } from '../graph/board/ways';
   import ZoomBar from '../graph/board/ZoomBar.svelte';
-  import { noteIcon } from '../icons';
+  import { listIcon } from '../icons';
   import { workspace } from '../state/workspace.svelte';
   import type { DocNode } from '../types';
   import IconButton from '../ui/IconButton.svelte';
@@ -105,7 +105,7 @@
   function signOf(note: string | undefined): Sign | undefined {
     if (!note) return undefined;
     const found = known.notes.get(note);
-    if (found) return { icon: noteIcon(found) ?? 'file-text', text: `Open “${nameOf(found)}” beside` };
+    if (found) return { icon: listIcon(found), text: `Open “${nameOf(found)}” beside` };
     return known.ready ? { icon: 'link-break', text: 'The linked note was deleted' } : { icon: 'link-simple', text: 'Open the note beside' };
   }
 
@@ -161,7 +161,7 @@
 
   function follow() {
     const { note } = map.topic;
-    if (note && (known.notes.has(note) || !known.ready)) workspace.open(note, { beside: true });
+    if (note && (known.notes.has(note) || !known.ready)) workspace.open(note, { where: 'beside' });
   }
 
   function oncommand(event: KeyboardEvent): boolean {
