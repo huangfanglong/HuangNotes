@@ -62,6 +62,10 @@ takes on the colour of the open book, and a first page that is a shelf of books.
   their first line is indented instead.
 - A page can be as wide as the window. Then 28 to 64 pixels stay free at both
   sides, which is room for the icon beside the title.
+- What can be dragged to make something wider shows only when the pointer is
+  there: a line of 2 pixels, in the accent where it can be pressed. That of a text
+  shows in grey as soon as the pointer comes near, with a grip at its height,
+  because nothing else tells where the text ends. It hides from whoever writes.
 - Fonts look about equally large at the same size: half of the difference between
   their x-height and Literata's is evened out. Letters that a font lacks come from
   Literata, or from Archivo where the font has no serifs.

@@ -19,6 +19,12 @@ export function hideTip(): void {
   tooltip.shown = false;
 }
 
+/** Shows a text at a point, for something that moves with the pointer. */
+export function tipAt(text: string, x: number, y: number): void {
+  clearTimeout(timer);
+  Object.assign(tooltip, { text, keys: undefined, x, y, side: 'below', shown: true });
+}
+
 export function tip(text: string, keys?: string, right = false): Attachment<HTMLElement> {
   return (node) => {
     const show = () => {

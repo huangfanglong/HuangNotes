@@ -6,7 +6,7 @@ const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), call: core.call }));
 
 import { faceCss, fonts, readFace, sameFace, type OwnFace } from './faces';
-import { lookStyle, readLook, share, widest, type Look } from './look';
+import { lookStyle, measureFor, readLook, textWidth, widest, type Look } from './look';
 import { NoteSession } from './state/session.svelte';
 import { settings } from './state/settings.svelte';
 
@@ -101,10 +101,20 @@ describe('the page width', () => {
     expect([widest(2400, look()), widest(400, look())]).toEqual([242, 36]);
   });
 
-  it('is drawn as the part of the page that the text takes', () => {
-    expect(share(1000, look())).toBeCloseTo(0.618, 3);
-    expect(share(2000, look())).toBeCloseTo(0.309, 3);
-    expect([share(1000, look({ measure: 'full' })), share(1000, look({ measure: 500 }))]).toEqual([0.9, 0.9]);
+  it('is known in pixels', () => {
+    expect([textWidth(1000, look()), textWidth(2000, look())].map(Math.round)).toEqual([618, 618]);
+    expect([textWidth(1000, look({ measure: 'full' })), textWidth(1000, look({ measure: 500 }))]).toEqual([900, 900]);
+  });
+
+  it('follows an edge that is dragged', () => {
+    const drag = (by: number, from: Partial<Look> = {}) => measureFor(textWidth(1000, look(from)) + 2 * by, 1000, look(from));
+    expect(drag(0)).toBeCloseTo(66, 9);
+    // Both edges move, so 46.8 pixels are 10 characters.
+    expect([drag(46.8), drag(-46.8)].map(Math.round as (n: unknown) => number)).toEqual([76, 56]);
+    expect([drag(141), drag(900)]).toEqual(['full', 'full']);
+    expect(drag(-500)).toBe(45);
+    // From the full width the text gets narrower at once.
+    expect(Math.round(drag(-46.8, { measure: 'full' }) as number)).toBe(86);
   });
 
   it('goes by the same numbers as the styles', () => {

@@ -118,13 +118,20 @@
       Typing.configure({ quotes: () => settings.all.quotes, dashes: () => settings.all.dashes }),
       FocusLine.configure({ typewriter: () => settings.all.typewriter || workspace.focus }),
       Find,
-      Insert.configure({ note: id, inBook, footnote: addFootnote }),
+      Insert.configure({ note: id, inBook: () => inBook, footnote: addFootnote }),
       MentionNote.configure({ note: id }),
       Paste,
     ];
   }
 
-  function start(element: HTMLElement) {
+  /**
+   * The editor is made once. What changes later, such as a property of the note,
+   * reaches it through the effects below. Made anew, it would begin with the text
+   * as it was last saved: without the caret, and without the words just written.
+   */
+  const start = (element: HTMLElement) => untrack(() => make(element));
+
+  function make(element: HTMLElement) {
     const made = new Editor({
       element: { mount: element },
       extensions: extensions(),

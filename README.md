@@ -33,7 +33,9 @@ npm run desktop:build    # make an installer in target/release/bundle
   menu of a note also opens it beside the one that is there.
 - Settings, Text says how texts look: typeface, size, spacing and the page width,
   up to the whole window. The button Aa above a note sets that note alone, or a
-  whole book.
+  whole book. The page width can also be dragged: a line with a grip shows when
+  the pointer comes near the left or right edge of the text. A double click on it
+  goes back to the default.
 - The list of typefaces has seven that come with the app and all fonts of the
   computer. A font you choose is stored with your notes and syncs with them, so
   devices without it show it as well. Fonts whose maker forbids copies stay where

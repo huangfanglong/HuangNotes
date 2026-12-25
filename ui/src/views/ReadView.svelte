@@ -8,6 +8,7 @@
   import { ask } from '../lib/ui/dialogs.svelte';
   import Button from '../lib/ui/Button.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
+  import PageEdges from './PageEdges.svelte';
   import { reader } from './reader.svelte';
 
   let { session }: { session: NoteSession } = $props();
@@ -63,18 +64,18 @@
   <IconButton icon="export" label="Export" onclick={() => ask.exportNote(id)} />
 </div>
 
-<div class="page" data-scroller>
+<div class="page" data-scroller style={lookStyle(session.look)}>
   {#if problem}
     <div class="problem">
       <p>{problem}</p>
       <Button onclick={() => (problem.includes('locked') ? ask.unlock(load) : load())}>{problem.includes('locked') ? 'Unlock' : 'Try again'}</Button>
     </div>
   {:else if book}
+    <PageEdges {session} />
     <article
       bind:this={text}
       class="manuscript"
       lang={book.language}
-      style={lookStyle(session.look)}
       style:--scene-break="'{book.sceneBreak.replace(/['\\]/g, '\\$&')}'"
     >
       <div class="titlepage">

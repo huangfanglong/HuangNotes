@@ -320,7 +320,8 @@ pub(crate) mod tests {
         let face = json!({ "name": "One", "scale": 1.1, "files": files });
         let uses = || {
             let db = lib.read().unwrap();
-            let mut query = db.prepare("SELECT owner FROM file_uses ORDER BY owner").unwrap();
+            // The id of a note is random, so it can't be sorted by.
+            let mut query = db.prepare("SELECT owner FROM file_uses ORDER BY owner LIKE 'setting %'").unwrap();
             query.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>()
         };
         assert!(lib.fonts().unwrap().is_empty());

@@ -15,6 +15,7 @@
   import { tip } from '../lib/ui/tip.svelte';
   import BookView from './BookView.svelte';
   import Inside from './Inside.svelte';
+  import PageEdges from './PageEdges.svelte';
   import VersionView from './VersionView.svelte';
 
   let { session, pane, active }: { session: NoteSession; pane: Pane; active: boolean } = $props();
@@ -126,6 +127,7 @@
     <BookView {session} {title} />
   {:else if kind === 'text'}
     <div class={['page', { holds }]} data-scroller style={lookStyle(session.look)} style:--scene-break="'{scene.replace(/['\\]/g, '\\$&')}'">
+      {#if !note.trashed}<PageEdges {session} />{/if}
       <div class={['head', 'manuscript', { chapter: session.chapter }]}>
         {#if !session.chapter}{@render sign(24)}{/if}
         {@render title()}
@@ -204,6 +206,10 @@
   /* In the margin, so that the title begins where the text does. A narrow page
      has less of a margin, and the title makes room. */
   .head .sign {
+    /* Covers the line at the edge of the text, which can be dragged. */
+    position: relative;
+    z-index: 2;
+    background: var(--page);
     margin: 0.06em 6px 0 max(-42px, 6px - var(--gutter));
   }
   .title {

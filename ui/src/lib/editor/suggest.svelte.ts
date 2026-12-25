@@ -116,11 +116,10 @@ function insertions(noteId: string, inBook: boolean, footnote: (editor: Editor) 
   ];
 }
 
-export const Insert = Extension.create<{ note: string; inBook: boolean; footnote: (editor: Editor) => void }>({
+export const Insert = Extension.create<{ note: string; inBook: () => boolean; footnote: (editor: Editor) => void }>({
   name: 'insertMenu',
   addProseMirrorPlugins() {
     const { note, inBook, footnote } = this.options;
-    const all = insertions(note, inBook, footnote);
     return [
       Suggestion<Option, Option>({
         editor: this.editor,
@@ -134,7 +133,7 @@ export const Insert = Extension.create<{ note: string; inBook: boolean; footnote
         },
         items: ({ query }) => {
           const q = query.toLowerCase();
-          return all.filter((o) => o.label.toLowerCase().includes(q) || o.words.split(' ').some((w) => w.startsWith(q)));
+          return insertions(note, inBook(), footnote).filter((o) => o.label.toLowerCase().includes(q) || o.words.split(' ').some((w) => w.startsWith(q)));
         },
         command: ({ editor, range, props }) => void props.run(editor, range),
         render: list(''),

@@ -61,8 +61,12 @@ const letter = ({ face, size }: Look): number => 0.468 * size * faceScale(face);
 /** The characters in a line that goes from edge to edge of a page. */
 export const widest = (page: number, look: Look): number => Math.floor(room(page) / letter(look));
 
-/** The part of a page that its text takes, from 0 to 1. */
-export function share(page: number, look: Look): number {
-  const width = look.measure === 'full' ? Infinity : look.measure * letter(look);
-  return Math.min(width, room(page)) / page;
+/** How wide a text is on a page, in pixels. */
+export const textWidth = (page: number, look: Look): number =>
+  Math.min(look.measure === 'full' ? Infinity : look.measure * letter(look), room(page));
+
+/** What makes a text this wide. The numbers end where the page does. */
+export function measureFor(width: number, page: number, look: Look): Look['measure'] {
+  const characters = width / letter(look);
+  return characters >= widest(page, look) ? 'full' : Math.max(RANGES.measure[0], characters);
 }

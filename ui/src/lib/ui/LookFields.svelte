@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { substitute } from '../faces';
-  import { RANGES, share, widest, type Look, type OwnLook } from '../look';
+  import { RANGES, textWidth, widest, type Look, type OwnLook } from '../look';
   import FaceField from './FaceField.svelte';
   import IconButton from './IconButton.svelte';
   import Toggle from './Toggle.svelte';
@@ -93,7 +93,7 @@
   <div>
     {@render range('measure', 'Page width', most, width.at, width.text)}
     {#if drawing}
-      <div class="page" aria-hidden="true"><span style:width="{share(page, look) * 100}%"><i></i><i></i><i></i></span></div>
+      <div class="page" aria-hidden="true"><span style:width="{(textWidth(page, look) / page) * 100}%"><i></i><i></i><i></i></span></div>
     {/if}
   </div>
   {#if paragraphs}
