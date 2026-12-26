@@ -123,6 +123,14 @@ in the table `underway` until the program has uploaded it. On Windows that can b
 told for every program whose files may be online only (`crates/app/src/cloud.rs`);
 elsewhere nothing is said about it.
 
+**Two libraries.** Every library has an id, which all its objects carry, and a
+random key. Two devices that are set up before they see each other's files each
+make one. A device looks for the key objects of others whenever a place is
+listed in full (`vault.rs`). The later library joins the older one, never the
+other way round, so that two devices can't swap: it takes over its key and sends
+everything anew (`Library::move_to`). Of the library it left it deletes its own
+packs, and the last device to leave deletes the rest.
+
 **Clearing.** For every pack a device remembers what is in it and which of that may
 stand nowhere else (`pack_items.live`). It writes packs anew, with what is left of
 use in them, when something in them was deleted for good, when more than half of

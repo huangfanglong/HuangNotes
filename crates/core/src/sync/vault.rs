@@ -6,9 +6,9 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::blocking;
+use super::{Session, blocking};
 use crate::crypto::{Key, WrappedKey};
-use crate::db::{get_kv, set_kv};
+use crate::db::{delete_kv, get_kv, set_kv};
 use crate::error::{Error, Result};
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library};
@@ -30,8 +30,27 @@ pub struct Header {
     pub created_at: i64,
 }
 
+/// A library that other devices store in the same place as this one, because they
+/// were set up before the two knew of each other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Other {
+    pub id: String,
+    pub created_at: i64,
+    /// It was there first. Only then this device may join it, or else both could
+    /// move at the same time and miss each other again.
+    pub older: bool,
+}
+
 const FORMAT: u32 = 1;
 const STORED: &str = "vault";
+
+/// Which library an object belongs to, its kind and the rest of its name.
+fn parts(name: &str) -> Option<(&str, &str, &str)> {
+    let (id, rest) = name.strip_prefix("hn1-")?.split_once('-')?;
+    let (kind, rest) = rest.split_once('-')?;
+    Some((id, kind, rest))
+}
 
 impl Vault {
     pub fn id(&self) -> &str {
@@ -94,6 +113,10 @@ impl Header {
             other => other,
         })?;
         Ok(Vault { id: self.id.clone(), key })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     fn object(&self) -> String {
@@ -172,6 +195,27 @@ pub async fn attach(
     Ok((id, vault))
 }
 
+/// Opens another library that lies in the same place as this one.
+pub async fn open_other(lib: &Library, remote: &dyn Remote, passphrase: &str) -> Result<(Header, Vault)> {
+    let own = lib.vault_id()?;
+    let there: Vec<Header> = libraries(remote).await?.into_iter().filter(|h| Some(&h.id) != own.as_ref()).collect();
+    if there.is_empty() {
+        return Err(Error::invalid("The other library is no longer in this place."));
+    }
+    let passphrase = passphrase.to_owned();
+    blocking(move || {
+        for header in there {
+            match header.open(&passphrase) {
+                Ok(vault) => return Ok((header, vault)),
+                Err(Error::WrongPassphrase) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::WrongPassphrase)
+    })
+    .await
+}
+
 /// Changes the passphrase new devices need. Devices that are already
 /// connected keep working.
 pub async fn change_passphrase(lib: &Library, remotes: &[&dyn Remote], old: &str, new: &str) -> Result<()> {
@@ -225,8 +269,83 @@ impl Library {
         Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
     }
 
+    /// Joins another library that `open_other` has opened. Everything that is here
+    /// is added to it, on all remotes.
+    pub fn move_to(&self, header: &Header) -> Result<()> {
+        let own = self.header()?;
+        self.write(|w| {
+            let remotes: Vec<i64> =
+                w.tx.prepare("SELECT id FROM remotes")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            for table in ["dirty", "pack_items", "objects", "sent_files", "underway"] {
+                w.tx.execute(&format!("DELETE FROM {table}"), [])?;
+            }
+            w.tx.execute("UPDATE remotes SET cursor = NULL, listed_at = NULL", [])?;
+            for id in remotes {
+                delete_kv(&w.tx, &other_key(id))?;
+                if let Some(own) = &own {
+                    set_kv(&w.tx, &left_key(id), &own.id)?;
+                }
+                queue_everything(&w.tx, id, w.turn())?;
+            }
+            set_kv(&w.tx, STORED, &serde_json::to_string(header)?)
+        })
+    }
+
     /// The name of the library on its remotes, once sync is set up.
     pub fn vault_id(&self) -> Result<Option<String>> {
         Ok(self.header()?.map(|h| h.id))
+    }
+}
+
+/// Where a library of other devices in the same place is remembered.
+pub(super) fn other_key(remote: i64) -> String {
+    format!("other:{remote}")
+}
+
+/// Where a library is remembered that this device has left.
+pub(super) fn left_key(remote: i64) -> String {
+    format!("left:{remote}")
+}
+
+/// The oldest library among these objects that isn't this one.
+pub(super) fn other<'a>(own: &Header, names: impl Iterator<Item = &'a str>) -> Option<Other> {
+    let mut all: Vec<(i64, &str)> = names
+        .filter_map(parts)
+        .filter(|(_, kind, _)| *kind == "key")
+        .filter_map(|(id, _, created_at)| Some((i64::from_str_radix(created_at, 16).ok()?, id)))
+        .collect();
+    all.sort();
+    let here = all.iter().any(|(_, id)| *id == own.id);
+    let (created_at, id) = all.into_iter().find(|(_, id)| *id != own.id)?;
+    // If this one is gone from there, another device has left it already.
+    let older = !here || (created_at, id) < (own.created_at, own.id.as_str());
+    Some(Other { id: id.to_owned(), created_at, older })
+}
+
+impl Session<'_> {
+    /// Stores the key where the library has just moved to.
+    pub(super) async fn store_key(&self) -> Result<()> {
+        let Some(header) = self.lib.header()? else { return Ok(()) };
+        self.remote.put(&header.object(), serde_json::to_vec(&header)?).await?;
+        Ok(())
+    }
+
+    /// Clears what this device stored under a library that it has left. What others
+    /// stored there stays until they have left it too; the last one clears the rest.
+    pub(super) async fn clear_left(&self) -> Result<()> {
+        let left = left_key(self.id);
+        let Some(library) = get_kv(&*self.lib.read()?, &left)? else { return Ok(()) };
+        let mut objects = self.remote.list(None).await?.objects;
+        objects.retain(|object| parts(&object.name).is_some_and(|(id, _, _)| id == library));
+        let mine = format!("{}-", self.lib.device());
+        let packs = |name: &str| parts(name).is_some_and(|(_, kind, _)| matches!(kind, "p" | "s"));
+        let own = |name: &str| packs(name) && parts(name).is_some_and(|(_, _, rest)| rest.starts_with(&mine));
+        if objects.iter().any(|object| packs(&object.name) && !own(&object.name)) {
+            objects.retain(|object| own(&object.name));
+        }
+        if !objects.is_empty() {
+            self.remote.delete(&objects).await?;
+        }
+        self.lib.maintain(|db| delete_kv(db, &left))
     }
 }

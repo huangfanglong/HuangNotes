@@ -26,6 +26,11 @@ export function foremost(remotes: SyncStatus[]): SyncStatus | undefined {
   return [...remotes].sort((a, b) => rank(a) - rank(b))[0];
 }
 
+/** Where another computer's notes lie that this one could show and doesn't. */
+export function unmet(remotes: SyncStatus[]): SyncStatus | undefined {
+  return remotes.find(({ other }) => other?.older && !other.apart);
+}
+
 /** A place in the settings. */
 export function describe(remote: SyncStatus, now = Date.now()): string {
   if (remote.message) return remote.message;

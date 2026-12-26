@@ -66,6 +66,8 @@ async fn sync_call(app: &Arc<App>, command: &str, a: &mut Args) -> Result<Value>
         "sync.pause" => sync.pause(a.get("id")?, a.get("paused")?)?,
         "sync.trust" => sync.trust(a.get("id")?).await?,
         "sync.remove" => sync.remove(a.get("id")?).await?,
+        "sync.join" => sync.join(a.get("id")?, &a.text("passphrase")?).await?,
+        "sync.apart" => sync.keep_apart(a.get("id")?)?,
         "sync.prepare" => {
             let kind = a.text("kind")?;
             if matches!(kind.as_str(), "folder" | "onedrive") {

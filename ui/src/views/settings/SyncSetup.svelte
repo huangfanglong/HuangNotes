@@ -50,10 +50,13 @@
 
   let kind = $state<Kind | null>(null);
   /** What is in the chosen place. `folder` is set if the app chose it, `waits` if nothing goes on from there now. */
-  let there = $state.raw<{ libraries: number[]; known: boolean; folder: string | null; waits: string | null } | null>(null);
+  let there = $state.raw<{ libraries: number[]; known: boolean; name: string; folder: string | null; waits: string | null } | null>(null);
+  let asked: object = {};
   /** More than one OneDrive on this computer. */
   let accounts = $state.raw<{ name: string; path: string }[] | null>(null);
   let fresh = $state(false);
+  /** Whether another computer already syncs there, whose files may not have arrived. `null` until someone has said. */
+  let elsewhere = $state<boolean | null>(null);
   let busy = $state(false);
   let problem = $state<string | null>(null);
 
@@ -70,6 +73,17 @@
   const making = $derived(there !== null && !there.known && !joining);
   /** The files of another device may still be on their way. */
   const carried = $derived(kind === 'onedrive' || kind === 'folder');
+  const nothing = $derived(making && carried && !there!.libraries.length);
+  const waiting = $derived(nothing && elsewhere === true);
+
+  // As soon as the files are here, the passphrase is asked for.
+  $effect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      void call<NonNullable<typeof there>>('sync.prepare', { kind, ...asked }).then((found) => waiting && (there = found), () => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  });
 
   async function run(work: () => Promise<void>) {
     busy = true;
@@ -84,6 +98,7 @@
 
   const prepare = (fields: object) =>
     run(async () => {
+      asked = fields;
       const found = await call<NonNullable<typeof there> & { accounts?: typeof accounts }>('sync.prepare', { kind, ...fields });
       accounts = found.accounts ?? null;
       there = accounts ? null : found;
@@ -117,6 +132,7 @@
     problem = null;
     there = accounts = null;
     fresh = false;
+    elsewhere = null;
     kind = null;
   }
 </script>
@@ -137,16 +153,42 @@
     {/each}
   </ul>
   {#if cancel}<div class="buttons"><Button onclick={onclose}>Cancel</Button></div>{/if}
+{:else if there && nothing && elsewhere === null}
+  <p class="prose">There is nothing from HuangNotes in this {kind === 'onedrive' ? 'OneDrive' : 'folder'} yet. Is this your first computer that syncs with it?</p>
+  {#if there.waits}<p class="problem" role="alert">{there.waits}</p>{/if}
+  <ul>
+    <li>
+      <button type="button" onclick={() => (elsewhere = false)}>
+        <Icon name="desktop" size={22} />
+        <span><strong>Yes, it is the first</strong><span>You choose a passphrase now and enter it on the others later.</span></span>
+        <Icon name="caret-right" size={16} />
+      </button>
+    </li>
+    <li>
+      <button type="button" onclick={() => (elsewhere = true)}>
+        <Icon name="arrows-clockwise" size={22} />
+        <span><strong>No, another one already does</strong><span>HuangNotes waits here until its files have arrived.</span></span>
+        <Icon name="caret-right" size={16} />
+      </button>
+    </li>
+  </ul>
+  <div class="buttons"><Button onclick={back}>Back</Button></div>
+{:else if there && waiting}
+  <p class="prose" role="status">Waiting for the files of your other computer. That can take a few minutes, and goes on by itself.</p>
+  {#if there.waits}<p class="problem" role="alert">{there.waits}</p>{/if}
+  <p class="prose">
+    {#if kind === 'onedrive'}
+      Meanwhile, look at Settings, Sync on the other computer. It should say “Synced and uploaded”, with the same OneDrive as here:
+      <span class="path">{there.name}</span>.
+    {:else}
+      Meanwhile, see to it that the other computer has synced and that both use the same folder.
+    {/if}
+  </p>
+  <div class="buttons"><Button onclick={() => (elsewhere = null)}>Back</Button></div>
 {:else if there}
   <form onsubmit={connect}>
     {#if there.folder}<p class="prose">Your notes will be stored in <span class="path">{there.folder}</span>.</p>{/if}
     {#if there.waits}<p class="problem" role="alert">{there.waits}</p>{/if}
-    {#if making && carried && !there.libraries.length}
-      <p class="prose">
-        There is nothing from HuangNotes there yet. If another computer syncs there already, wait until its files have arrived
-        here, then go back and choose this place again.
-      </p>
-    {/if}
     {#if there.known}
       <p class="prose">Enter the sync passphrase this library already has.</p>
       <Field label="Sync passphrase"><input type="password" bind:value={passphrase} required autocomplete="current-password" /></Field>

@@ -10,7 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use huangnotes_bridges::{HttpRemote, MailConfig, MailRemote, SignIn, TelegramClient, TelegramConfig};
 use huangnotes_core::Library;
-use huangnotes_core::sync::{self, Outcome, Progress, RemoteInfo, SyncOptions, Underway, Vault};
+use huangnotes_core::sync::{self, Other, Outcome, Progress, RemoteInfo, SyncOptions, Underway, Vault};
 use huangnotes_remote::{Carrier, FolderRemote, Limits, Remote};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -51,6 +51,17 @@ pub struct SyncStatus {
     /// What a program such as OneDrive hasn't uploaded yet. `None` where nobody
     /// does that, or it can't be told.
     pub uploading: Option<Underway>,
+    /// Another device stores a library of its own there.
+    pub other: Option<Beside>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Beside {
+    #[serde(flatten)]
+    library: Other,
+    /// Someone has said that it should stay that way.
+    apart: bool,
 }
 
 struct Worker {
@@ -63,6 +74,8 @@ struct Worker {
     limits: Mutex<Option<Limits>>,
     underway: Mutex<Option<Underway>>,
     reach: Mutex<Reach>,
+    /// Held while it syncs.
+    turn: AsyncMutex<()>,
     /// First and latest local change that hasn't been sent.
     changed: Mutex<Option<(Instant, Instant)>>,
     nudge: Notify,
@@ -182,6 +195,7 @@ impl SyncManager {
             limits: Mutex::new(None),
             underway: Mutex::new(None),
             reach: Mutex::default(),
+            turn: AsyncMutex::default(),
             changed: Mutex::new(None),
             nudge: Notify::new(),
             now: AtomicBool::new(false),
@@ -324,6 +338,7 @@ impl SyncManager {
     }
 
     async fn sync_once(self: &Arc<Self>, worker: &Arc<Worker>) -> Result<Outcome> {
+        let _turn = worker.turn.lock().await;
         let vault = self.vault()?;
         let remote = self.remote(worker).await?;
         let fetch_up_to = match self.lib.local("fetchFiles")?.as_ref().and_then(Value::as_str) {
@@ -443,6 +458,7 @@ impl SyncManager {
 
     pub fn status(&self) -> Result<Vec<SyncStatus>> {
         let workers = self.workers.lock();
+        let apart = self.apart()?;
         let mut out = Vec::new();
         for info in self.lib.remotes()? {
             let state = workers.get(&info.id).map(|w| w.state.lock().clone());
@@ -460,6 +476,7 @@ impl SyncManager {
                 waiting: info.waiting,
                 stored: info.stored,
                 uploading,
+                other: info.other.map(|library| Beside { apart: apart.contains(&library.id), library }),
             });
         }
         Ok(out)
@@ -490,11 +507,58 @@ impl SyncManager {
         Ok(())
     }
 
+    fn worker(&self, id: i64) -> Result<Arc<Worker>> {
+        self.workers.lock().get(&id).cloned().ok_or_else(|| CallError::invalid("This isn't connected."))
+    }
+
+    /// Brings this library together with the other one that lies in the same place.
+    /// Everything here is added to it, and its passphrase is the one that counts.
+    pub async fn join(&self, id: i64, passphrase: &str) -> Result<()> {
+        let remote = self.remote(&*self.worker(id)?).await?;
+        let (header, vault) = sync::open_other(&self.lib, &*remote, passphrase).await?;
+        let workers: Vec<Arc<Worker>> = self.workers.lock().values().cloned().collect();
+        // No sync may be under way meanwhile.
+        let mut turns = Vec::new();
+        for worker in &workers {
+            turns.push(worker.turn.lock().await);
+        }
+        let left = self.lib.vault_id()?;
+        self.secrets.set(&format!("vault:{}", vault.id()), &vault.key_text())?;
+        self.lib.move_to(&header)?;
+        if let Some(left) = left {
+            self.secrets.forget(&format!("vault:{left}"))?;
+        }
+        drop(turns);
+        self.announce();
+        self.sync_now();
+        Ok(())
+    }
+
+    /// Libraries that were stored apart from this one on purpose.
+    fn apart(&self) -> Result<Vec<String>> {
+        Ok(self.lib.local("apart")?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    }
+
+    fn leave_apart(&self, libraries: impl IntoIterator<Item = String>) -> Result<()> {
+        let mut all = self.apart()?;
+        all.extend(libraries);
+        all.sort();
+        all.dedup();
+        Ok(self.lib.set_local("apart", &json!(all))?)
+    }
+
+    /// The other library in this place is to stay apart.
+    pub fn keep_apart(&self, id: i64) -> Result<()> {
+        let other = self.lib.remotes()?.into_iter().find(|r| r.id == id).and_then(|r| r.other);
+        self.leave_apart(other.map(|other| other.id))?;
+        self.announce();
+        Ok(())
+    }
+
     /// Accepts whatever certificate the mail server shows next, after the user
     /// was told that it changed.
     pub async fn trust(&self, id: i64) -> Result<()> {
-        let worker =
-            self.workers.lock().get(&id).cloned().ok_or_else(|| CallError::invalid("This isn't connected."))?;
+        let worker = self.worker(id)?;
         let mut config = worker.config.lock().clone();
         config["certificate"] = Value::Null;
         self.lib.update_remote(id, &config)?;
@@ -626,9 +690,11 @@ impl SyncManager {
             Some(folder) if !folder.is_dir() => Vec::new(),
             _ => sync::libraries(&*draft.remote).await?,
         };
-        let folder = draft.make.clone();
+        let (folder, name) = (draft.make.clone(), draft.config.get("name").cloned());
         *self.draft.lock().await = Some(draft);
         Ok(json!({
+            // The account, address or folder.
+            "name": name,
             // Where the files will be, if the user didn't choose the place.
             "folder": folder,
             "waits": (kind == "onedrive" && !onedrive::is_running()).then_some(onedrive::NOT_RUNNING),
@@ -645,6 +711,10 @@ impl SyncManager {
         let draft = slot.as_ref().ok_or_else(|| CallError::invalid("Choose a place to sync with first."))?;
         if let Some(folder) = &draft.make {
             std::fs::create_dir_all(folder)?;
+        }
+        if new && self.lib.vault_id()?.is_none() {
+            let there = sync::libraries(&*draft.remote).await?;
+            self.leave_apart(there.iter().map(|library| library.id().to_owned()))?;
         }
         let (id, vault) = sync::attach(&self.lib, &*draft.remote, &draft.kind, &draft.config, passphrase, new).await?;
         self.secrets.set(&format!("vault:{}", vault.id()), &vault.key_text())?;
@@ -755,6 +825,79 @@ fn secret(id: i64, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{App, Host, Setup};
+    use huangnotes_core::{NewNote, Options, ROOT};
+
+    /// A computer with one note, whose library is new to the folder.
+    async fn computer(dir: &Path, name: &str, shared: &Path, passphrase: &str) -> Arc<App> {
+        let own = dir.join(name);
+        // Not a desktop, for that keeps its key in the store of the system.
+        let setup = Setup {
+            library: Options { dir: own.join("library"), device_file: own.join("device.json") },
+            secrets: own.join("secrets"),
+            host: Host::Server,
+            hub: None,
+        };
+        let app = App::open(setup).unwrap();
+        app.lib.create(NewNote { parent: ROOT.into(), title: name.into(), ..NewNote::default() }).unwrap();
+        app.sync.prepare("folder", &json!({ "path": shared })).await.unwrap();
+        app.sync.connect(passphrase, true).await.unwrap();
+        app
+    }
+
+    async fn until(app: &App, what: &str, done: impl Fn(&App, &SyncStatus) -> bool) {
+        for _ in 0..200 {
+            let status = app.sync.status().unwrap().remove(0);
+            if status.state == State::Idle && status.synced_at.is_some() && done(app, &status) {
+                return;
+            }
+            app.sync.sync_now();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{what}: {:?}", app.sync.status());
+    }
+
+    /// Two computers were set up before the files of the first had reached the second.
+    #[tokio::test]
+    async fn libraries_made_apart_come_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let [first, second] = ["first", "second"].map(|name| dir.path().join(name));
+        for folder in [&first, &second] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let laptop = computer(dir.path(), "laptop", &first, "a passphrase of the laptop").await;
+        until(&laptop, "stored", |_, s| s.other.is_none() && s.waiting == 0).await;
+        let desktop = computer(dir.path(), "desktop", &second, "another on the desktop").await;
+        until(&desktop, "stored", |_, s| s.other.is_none() && s.waiting == 0).await;
+        // Then the files arrive.
+        copy_all(&first, &second);
+        until(&desktop, "notices the other", |_, s| s.other.as_ref().is_some_and(|o| o.library.older && !o.apart))
+            .await;
+
+        let id = desktop.sync.status().unwrap()[0].id;
+        assert!(desktop.sync.join(id, "another on the desktop").await.is_err());
+        desktop.sync.join(id, "a passphrase of the laptop").await.unwrap();
+        until(&desktop, "has both", |app, s| s.other.is_none() && app.lib.children(ROOT).unwrap().len() == 2).await;
+        copy_all(&second, &first);
+        until(&laptop, "has both", |app, _| app.lib.children(ROOT).unwrap().len() == 2).await;
+
+        // Whoever wants it that way isn't asked again.
+        let third = computer(dir.path(), "third", &second, "a passphrase of its own").await;
+        until(&third, "chose to stay apart", |_, s| s.other.as_ref().is_some_and(|o| o.library.older && o.apart)).await;
+        until(&laptop, "stays as it is", |app, _| app.lib.children(ROOT).unwrap().len() == 2).await;
+    }
+
+    fn copy_all(from: &Path, to: &Path) {
+        for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+                copy_all(&entry.path(), &target);
+            } else if !target.exists() {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn a_place_is_steady_once_it_was_in_reach_for_a_while() {

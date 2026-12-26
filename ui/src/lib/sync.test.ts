@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describe as say, foremost, uploading } from './sync';
+import { describe as say, foremost, unmet, uploading } from './sync';
 import type { SyncStatus } from './types';
 
 const NOW = Date.UTC(2026, 11, 25, 12);
@@ -7,7 +7,7 @@ const minutes = (n: number) => NOW - n * 60_000;
 
 const place = (more: Partial<SyncStatus> = {}): SyncStatus => ({
   id: 1, kind: 'onedrive', name: 'mai@example.com', state: 'idle', message: null, progress: null,
-  syncedAt: NOW, waiting: 0, stored: 12_300_000, uploading: { files: 0, bytes: 0, since: null }, ...more,
+  syncedAt: NOW, waiting: 0, stored: 12_300_000, uploading: { files: 0, bytes: 0, since: null }, other: null, ...more,
 });
 const underway = (since: number) => ({ files: 3, bytes: 1_200_000, since });
 
@@ -46,4 +46,11 @@ it('shows the place that is not finished among several', () => {
   expect(foremost([done, busy])?.id).toBe(2);
   expect(foremost([busy, place({ id: 3, state: 'offline' })])?.id).toBe(3);
   expect(foremost([])).toBeUndefined();
+});
+
+it('points at notes of another computer only where this one can get them', () => {
+  const other = { id: 'x', createdAt: NOW, older: true, apart: false };
+  const [met, newer, apart, waiting] = [null, { ...other, older: false }, { ...other, apart: true }, other].map((other, id) => place({ id, other }));
+  expect(unmet([met!, newer!, apart!])).toBeUndefined();
+  expect(unmet([met!, newer!, waiting!])?.id).toBe(3);
 });

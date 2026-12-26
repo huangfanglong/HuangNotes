@@ -283,6 +283,11 @@ export interface SyncStatus {
   stored: number;
   /** What OneDrive or a program like it hasn't uploaded yet, `null` where that can't be told. */
   uploading: { files: number; bytes: number; since: number | null } | null;
+  /**
+   * Another computer stores a library of its own there. If it is older, this one can join it; otherwise that has to be
+   * done there. `apart` if someone said that it should stay that way.
+   */
+  other: { id: string; createdAt: number; older: boolean; apart: boolean } | null;
 }
 
 export interface LibraryInfo {

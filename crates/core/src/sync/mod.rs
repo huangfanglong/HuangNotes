@@ -18,13 +18,14 @@ use huangnotes_remote::{Remote, RemoteError, RemoteObject};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{get_kv, set_kv};
+use crate::db::{delete_kv, get_kv, set_kv};
 use crate::error::{Error, Result};
 use crate::files::FileInfo;
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library};
 use records::{Applied, Record, Rival, Worth};
-pub use vault::{Header, Vault, attach, change_passphrase, libraries};
+pub use vault::{Header, Other, Vault, attach, change_passphrase, libraries, open_other};
+use vault::{left_key, other, other_key};
 
 /// A place the library syncs with.
 #[derive(Clone, Debug, Serialize)]
@@ -39,6 +40,8 @@ pub struct RemoteInfo {
     pub waiting: u32,
     /// Bytes that the library takes up there.
     pub stored: u64,
+    /// Other devices store a library of their own there.
+    pub other: Option<Other>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,6 +149,7 @@ pub async fn sync(
     session.send_files(&mut out).await?;
     session.fetch_files(options, &mut out).await?;
     session.clear().await?;
+    session.clear_left().await?;
     let lib = lib.clone();
     blocking(move || {
         lib.maintain(|db| {
@@ -225,12 +229,26 @@ impl Session<'_> {
         // folder or the server's list is a new one, so this lists all it has.
         let full = cursor.as_deref().map(start_of) != listing.cursor.as_deref().map(start_of) || cursor.is_none();
         let (lib, vault) = (self.lib.clone(), self.vault.clone());
-        blocking(move || {
+        let lacks_key = blocking(move || {
+            let mut beside = None;
+            if full && let Some(own) = lib.header()? {
+                // One that this device has just left goes at the end of this sync.
+                let left = get_kv(&*lib.read()?, &left_key(id))?.map(|id| format!("hn1-{id}-"));
+                let names = listing.objects.iter().map(|object| object.name.as_str());
+                beside = other(&own, names.filter(|name| left.as_ref().is_none_or(|left| !name.starts_with(left))));
+                let text = beside.as_ref().map(serde_json::to_string).transpose()?;
+                if get_kv(&*lib.read()?, &other_key(id))? != text {
+                    lib.maintain(|db| match &text {
+                        Some(text) => set_kv(db, &other_key(id), text),
+                        None => delete_kv(db, &other_key(id)),
+                    })?;
+                }
+            }
             let (mut fresh, mut gone) = (Vec::new(), Vec::new());
+            let mut has_key = false;
             {
                 let db = lib.read()?;
                 let mut listed = HashSet::new();
-                let mut has_key = false;
                 let mut find = db.prepare("SELECT done, locator FROM objects WHERE remote = ? AND name = ?")?;
                 for object in &listing.objects {
                     let Some((kind, _)) = vault.split(&object.name) else { continue };
@@ -249,15 +267,17 @@ impl Session<'_> {
                         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
                         .collect::<Result<_, _>>()?;
                     if !has_key && known.iter().any(|(_, done)| *done == DONE) {
-                        return Err(Error::invalid(
-                            "The library is no longer in this place. Disconnect it and connect again to store it there anew.",
-                        ));
+                        return Err(Error::invalid(if beside.is_some() {
+                            "Another of your devices has moved its notes to another library in this place."
+                        } else {
+                            "The library is no longer in this place. Disconnect it and connect again to store it there anew."
+                        }));
                     }
                     gone.extend(known.into_iter().map(|(name, _)| name).filter(|name| !listed.contains(name.as_str())));
                 }
             }
             if fresh.is_empty() && gone.is_empty() && !full && cursor == listing.cursor {
-                return Ok(());
+                return Ok(false);
             }
             lib.write(|w| {
                 for (object, todo) in fresh {
@@ -280,9 +300,14 @@ impl Session<'_> {
                 }
                 w.tx.execute("UPDATE remotes SET cursor = ? WHERE id = ?", params![listing.cursor, id])?;
                 Ok(())
-            })
+            })?;
+            Ok(full && !has_key)
         })
-        .await
+        .await?;
+        if lacks_key {
+            self.store_key().await?;
+        }
+        Ok(())
     }
 
     /// Packs that haven't been read, those written anew by the first format too.
@@ -810,7 +835,8 @@ impl Library {
         let db = self.read()?;
         let mut query = db.prepare(
             "SELECT id, kind, config, synced_at, paused, (SELECT COUNT(*) FROM dirty WHERE remote = remotes.id),
-               (SELECT COALESCE(SUM(size), 0) FROM objects WHERE remote = remotes.id AND done <> 2)
+               (SELECT COALESCE(SUM(size), 0) FROM objects WHERE remote = remotes.id AND done <> 2),
+               (SELECT value FROM kv WHERE key = 'other:' || remotes.id)
              FROM remotes ORDER BY id",
         )?;
         let rows = query.query_map([], |r| {
@@ -822,6 +848,7 @@ impl Library {
                 paused: r.get(4)?,
                 waiting: r.get(5)?,
                 stored: r.get::<_, i64>(6)? as u64,
+                other: r.get::<_, Option<String>>(7)?.and_then(|text| serde_json::from_str(&text).ok()),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -849,7 +876,8 @@ impl Library {
                 w.tx.execute(&format!("DELETE FROM {table} WHERE remote = ?"), [id])?;
             }
             w.tx.execute("DELETE FROM remotes WHERE id = ?", [id])?;
-            Ok(())
+            delete_kv(&w.tx, &other_key(id))?;
+            delete_kv(&w.tx, &left_key(id))
         })
     }
 }

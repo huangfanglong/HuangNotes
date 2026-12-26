@@ -471,6 +471,146 @@ async fn tells_what_is_not_uploaded_yet() {
     assert_eq!(underway(&other.lib, other.id, &other.remote).await.unwrap(), None);
 }
 
+/// Moves a device to the other library in its place, as the user would.
+async fn bring_together(device: &mut Device<Carried>) {
+    let (header, vault) = open_other(&device.lib, &device.remote, PASSPHRASE).await.unwrap();
+    device.lib.move_to(&header).unwrap();
+    device.vault = vault;
+}
+
+fn beside<R>(device: &Device<R>) -> Option<bool> {
+    device.lib.remotes().unwrap()[0].other.as_ref().map(|other| other.older)
+}
+
+fn libraries_in(folder: &Carried) -> BTreeSet<String> {
+    folder.files().into_iter().map(|(name, _)| name.split('-').nth(1).unwrap().to_owned()).collect()
+}
+
+/// Two computers are set up one after the other, before the files of the first have
+/// arrived on the second.
+#[tokio::test]
+async fn two_libraries_in_one_place_come_together() {
+    let folder = Carried::new();
+    let (at_a, at_b) = (folder.another(), folder.another());
+    let a = Device::connect(library(), &at_a, true).await;
+    let novel = a.add_text(ROOT, "Novel", &["It began."]);
+    a.add_text(&novel, "Chapter one", &["She waited."]);
+    a.sync().await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let mut b = Device::connect(library(), &at_b, true).await;
+    let idea = b.add_text(ROOT, "Idea", &["A map."]);
+    b.show(&idea, Some(&b.picture("map")));
+    b.sync().await;
+    assert_eq!((beside(&a), beside(&b)), (None, None));
+
+    let mut random = dice(1);
+    while folder.carry(&mut random) {}
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(b.titles(ROOT), ["Idea"], "they don't see each other's notes");
+    assert_eq!((beside(&a), beside(&b)), (Some(false), Some(true)), "the later one is to move");
+    assert_eq!(libraries_in(&folder).len(), 2);
+
+    let wrong = open_other(&b.lib, &b.remote, "another passphrase").await;
+    assert!(matches!(wrong, Err(Error::WrongPassphrase)));
+    bring_together(&mut b).await;
+    b.sync().await;
+    assert_eq!(beside(&b), None);
+    for _ in 0..3 {
+        for device in [&b, &a] {
+            device.sync().await;
+            while folder.carry(&mut random) {}
+        }
+    }
+    assert_eq!(a.view(), b.view());
+    let titles: BTreeSet<String> = a.titles(ROOT).into_iter().collect();
+    assert_eq!(titles, ["Idea", "Novel"].map(String::from).into());
+    assert!(a.has_all_files());
+    assert_eq!((beside(&a), beside(&b)), (None, None));
+    assert_eq!(libraries_in(&folder).len(), 1, "nothing is left of the other");
+    let c = Device::connect(library(), &folder.another(), false).await;
+    c.sync().await;
+    assert_eq!(a.view(), c.view());
+}
+
+#[tokio::test]
+async fn others_can_follow_to_the_other_library() {
+    // Whether the device that moves first knows of the third one.
+    for known in [true, false] {
+        let folder = Carried::new();
+        let mut random = dice(2);
+        let (at_a, at_b) = (folder.another(), folder.another());
+        let a = Device::connect(library(), &at_a, true).await;
+        a.add_text(ROOT, "One", &["From a."]);
+        a.sync().await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let mut b = Device::connect(library(), &at_b, true).await;
+        b.add_text(ROOT, "Two", &["From b."]);
+        b.sync().await;
+        while folder.carry(&mut random) {}
+        let mut c = {
+            let (lib, remote) = (library(), folder.another());
+            let there = libraries(&remote).await.unwrap();
+            // It joins the later one, which it would have found alone.
+            let (id, vault) = attach(&lib, &remote, "memory", &json!({}), PASSPHRASE, true).await.unwrap();
+            lib.move_to(&there[1]).unwrap();
+            let vault = Vault::from_key_text(&b.lib.vault_id().unwrap().unwrap(), &b.vault.key_text()).unwrap_or(vault);
+            Device { lib, remote, id, vault }
+        };
+        c.add_text(ROOT, "Three", &["From c."]);
+        c.sync().await;
+        if known {
+            while folder.carry(&mut random) {}
+        }
+        bring_together(&mut b).await;
+        b.sync().await;
+        while folder.carry(&mut random) {}
+        assert_eq!(libraries_in(&folder).len(), 2, "what the third device has stored is still there");
+        let gone = sync(&c.lib, c.id, &c.remote, &c.vault, ALL, &|_| {}).await;
+        assert_eq!(gone.is_err(), !known, "{gone:?}");
+        assert_eq!(beside(&c), Some(true));
+        bring_together(&mut c).await;
+        for _ in 0..3 {
+            for device in [&c, &b, &a] {
+                device.sync().await;
+                while folder.carry(&mut random) {}
+            }
+        }
+        let mut titles = a.titles(ROOT);
+        titles.sort();
+        assert_eq!(titles, ["One", "Three", "Two"]);
+        assert_eq!((a.view(), b.view()), (c.view(), c.view()));
+        assert_eq!(libraries_in(&folder).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_library_takes_its_other_places_along() {
+    let folder = Carried::new();
+    let a = Device::connect(library(), &folder, true).await;
+    a.add_text(ROOT, "One", &["From a."]);
+    a.sync().await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // The other device stores its library in a second place as well.
+    let second = MemoryRemote::new();
+    let lib = library();
+    lib.add_text(ROOT, "Two", &["From b."]);
+    let (first_id, _) = attach(&lib, &folder, "memory", &json!({}), PASSPHRASE, true).await.unwrap();
+    let (second_id, vault) = attach(&lib, &second, "memory", &json!({}), PASSPHRASE, true).await.unwrap();
+    let mut b = Device { lib, remote: folder.clone(), id: first_id, vault };
+    b.sync().await;
+    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| {}).await.unwrap();
+    bring_together(&mut b).await;
+    b.sync().await;
+    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| {}).await.unwrap();
+    // A new device finds everything there with the passphrase.
+    let c = Device::connect(library(), &second, false).await;
+    c.sync().await;
+    assert_eq!(b.view(), c.view());
+    assert_eq!(c.titles(ROOT).len(), 2);
+    assert!(second.names().iter().all(|name| name.contains(b.vault.id())), "{:?}", second.names());
+}
+
 #[tokio::test]
 async fn files_nobody_knows_are_cleared_after_a_while() {
     let folder = Carried::new();

@@ -3,6 +3,7 @@
   import { library } from '../../lib/state/library.svelte';
   import { attempt, toasts } from '../../lib/state/toasts.svelte';
   import { describe } from '../../lib/sync';
+  import { dayOf } from '../../lib/time';
   import type { SyncStatus } from '../../lib/types';
   import { askText, confirm } from '../../lib/ui/ask.svelte';
   import Button from '../../lib/ui/Button.svelte';
@@ -26,6 +27,20 @@
       danger: true,
     });
     if (sure) await attempt(() => call('sync.remove', { id: remote.id }));
+  }
+
+  async function join(remote: SyncStatus) {
+    const passphrase = await askText({
+      title: 'Bring the notes together',
+      text: 'Enter the sync passphrase you chose on the other computer. The notes of both are kept, and from then on that passphrase counts for all.',
+      action: 'Bring together',
+      secret: true,
+    });
+    if (passphrase === null) return;
+    await attempt(async () => {
+      await call('sync.join', { id: remote.id, passphrase });
+      toasts.show('The notes of both computers are coming together.');
+    });
   }
 
   async function changePassphrase() {
@@ -68,6 +83,20 @@
         </Button>
         <Button onclick={() => disconnect(remote)}>Disconnect</Button>
       </div>
+      {#if remote.other}
+        <div class={['other', { loud: remote.other.older && !remote.other.apart }]}>
+          <p class="prose">
+            Another computer has stored notes here since {dayOf(remote.other.createdAt)}, but separately. Neither of the two shows the notes
+            of the other.{remote.other.older ? '' : ' To bring them together, open the sync settings there.'}
+          </p>
+          {#if remote.other.older}
+            <div class="buttons">
+              <Button kind={remote.other.apart ? undefined : 'solid'} onclick={() => join(remote)}>Bring them together</Button>
+              {#if !remote.other.apart}<Button onclick={() => attempt(() => call('sync.apart', { id: remote.id }))}>Keep them apart</Button>{/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/each}
 
@@ -120,5 +149,14 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .other {
+    display: grid;
+    gap: 12px;
+  }
+  .loud {
+    padding: 14px 16px;
+    border-radius: 8px;
+    background: var(--panel);
   }
 </style>

@@ -66,16 +66,18 @@ npm run desktop:build    # make an installer in target/release/bundle
 The first device chooses a passphrase. Every other device signs in to the same
 place and enters it once. Nobody can recover the passphrase.
 
-**OneDrive.** The simplest way on Windows, where OneDrive is already there. Choose
-it in Settings, Sync: HuangNotes finds the folder that OneDrive keeps on the
-computer and puts its encrypted files into `HuangNotes` in it. OneDrive carries
-them to your other computers, which have to be signed in to the same Microsoft
-account. A free account has 5 GB, shared with everything else in OneDrive and with
-attachments in Outlook. OneDrive has to be running on each computer, which it does
-from the start unless you switched that off; HuangNotes says so if it isn't. The
-cloud at the lower left gets its check mark when OneDrive has uploaded everything, so
-that you know when the computer can be switched off. Resting the pointer on it, or
-Settings, Sync, tells how much is left.
+**OneDrive.** The simplest way on Windows, where OneDrive is already there.
+Choose it in Settings, Sync: HuangNotes finds the folder that OneDrive keeps on
+the computer and puts its encrypted files into `HuangNotes` in it. OneDrive
+carries them to your other computers, which have to be signed in to the same
+Microsoft account. On the second one say that another computer already syncs
+there: HuangNotes then waits until the files have arrived and asks for the
+passphrase. A free account has 5 GB, shared with everything else in OneDrive and
+with attachments in Outlook. OneDrive has to be running on each computer, which
+it does from the start unless you switched that off; HuangNotes says so if it
+isn't. The cloud at the lower left gets its check mark when OneDrive has
+uploaded everything, so that you know when the computer can be switched off.
+Resting the pointer on it, or Settings, Sync, tells how much is left.
 
 **Telegram.** Telegram wants every program to identify itself, so create an app
 at [my.telegram.org](https://my.telegram.org) under API development tools and
@@ -99,6 +101,13 @@ work the same way.
 
 **Your own server.** See below. It stores encrypted objects and can't read them
 unless you also open the library on the server itself.
+
+**Two libraries in one place.** If a computer is connected as the first one
+although another already syncs there, each has a library of its own, and neither
+shows the notes of the other. HuangNotes notices that. The computer that came
+later says that notes of another one are waiting; Settings, Sync brings the two
+together there, with the passphrase of the other computer. The notes of both are
+kept.
 
 If two devices change different paragraphs of a note while apart, both changes
 stay. If they change the same words, the later version stays in the text and the
