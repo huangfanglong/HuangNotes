@@ -112,6 +112,12 @@ describes every table.
   the page as shapes and words (`sketch/picture.ts`), because an SVG in an image
   can't use fonts of the page. `npm run build` writes the styles for the fonts that
   Excalidraw brings along.
+- **Frames in sketches.** `ui/src/lib/sketch/frames.ts` makes a frame fit when the
+  pointer is let go, just before Excalidraw looks what is in it, and after every
+  change of that. Whether a frame fits, and whether a line was chosen for it, is in
+  its `customData`. Excalidraw draws all frames with one line, so `ui/vite.config.ts`
+  changes the two places in its code that do; a build stops if an update of
+  Excalidraw no longer has them. `sketch/panel.ts` puts the fields into its panel.
 - **History** thins out with age: every version for two days, one an hour for a
   month, then one a day. Named and special versions stay.
 

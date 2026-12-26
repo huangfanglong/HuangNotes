@@ -45,6 +45,11 @@ npm run desktop:build    # make an installer in target/release/bundle
   drawings. Choose one in the panel that shows when a text is selected or the text
   tool is active. Other notes show the sketch in its fonts, and pictures exported
   from its menu contain them.
+- A frame in a sketch (key F) fits itself around what you draw it around: exactly
+  around pictures, with a margin around everything else. A click on a picture or a
+  text is enough. It stays that way when they change, and moves with a picture that
+  fills it. Give it another size by hand, or switch off "Fit to contents" in the
+  panel, and it keeps that. Its colour and thickness are there as well.
 - In a text, `/` inserts a picture, video, list, table, footnote, sheet, mind map
   or sketch. `@` links another note. Markdown works while typing and pasting.
   Settings, Shortcuts lists the rest.
