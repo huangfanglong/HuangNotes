@@ -157,7 +157,7 @@ struct Page {
 #[async_trait]
 impl Remote for HttpRemote {
     fn limits(&self) -> Limits {
-        Limits { max_object: MAX_OBJECT, push_interval: 5, poll_interval: 15 }
+        Limits { max_object: MAX_OBJECT, push_interval: 5, poll_interval: 15, settle: 0 }
     }
 
     async fn list(&self, cursor: Option<&str>) -> Result<Listing> {

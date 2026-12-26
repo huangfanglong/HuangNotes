@@ -33,6 +33,12 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${whole.format(n)} ${n === 1 ? one : many}`;
 }
 
+/** The size of files, as short as it is still useful. */
+export function bytes(n: number): string {
+  if (n < 1e6) return `${Math.ceil(n / 1e3)} KB`;
+  return n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`;
+}
+
 /** Printed pages, at the 250 words publishers count to a page. */
 export function pages(words: number): number {
   return Math.ceil(words / 250);

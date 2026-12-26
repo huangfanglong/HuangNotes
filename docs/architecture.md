@@ -115,8 +115,38 @@ place and no device has to be online for another.
 1. A device collects what changed into a pack: the whole present state of each
    thing, compressed, encrypted, under a name that tells nothing.
 2. Every other device reads packs it hasn't seen and merges them.
-3. When 64 small packs have piled up, a device writes their combined state as
-   one pack, adds a manifest that names the packs it replaces, and deletes them.
+3. A device clears what is out of date (`crates/core/src/sync/clear.rs`).
+
+A folder that OneDrive or another program carries is a remote like any other,
+except that files may arrive late and in any order. What a device puts there stays
+in the table `underway` until the program has uploaded it. On Windows that can be
+told for every program whose files may be online only (`crates/app/src/cloud.rs`);
+elsewhere nothing is said about it.
+
+**Clearing.** For every pack a device remembers what is in it and which of that may
+stand nowhere else (`pack_items.live`). It writes packs anew, with what is left of
+use in them, when something in them was deleted for good, when more than half of
+a large one is out of date, or when 64 small ones lie there. It deletes packs with
+nothing left in them, and files that no note shows.
+
+Two devices may do this at once, so each gives something up only after reading it
+in another pack: in a newer state, or in the same state in a pack written later. All
+devices agree on what is later, because a pack's time comes after that of every
+pack its device had read. When changes from two devices are joined, the result
+goes out as a pack of its own and takes the place of both. In a folder that is
+carried, packs without use stay for another hour.
+
+A remote is listed in full once a week, a folder every time. What is missing
+although it was of use is sent again: files at once, packs after a day, in which the
+pack that took their place may still arrive.
+
+Which files a note shows decides what is deleted, so locked devices have to know
+it too. Records of encrypted text name its files; if one doesn't, nothing is
+deleted until the notes are unlocked. A file stays on the disk of a device for
+30 days after its last use.
+
+Deleting a note for good is final. Its row remains, with the edits that the device
+knew of which deleted it. A device with others keeps its text as a new note.
 
 Merging needs no server and gives the same result in any order:
 
@@ -130,7 +160,10 @@ Merging needs no server and gives the same result in any order:
   go to the top level, and writing in a note beats deleting it earlier.
 
 `crates/core/src/sync/tests.rs` runs three devices through random edits and
-checks that they agree and that no line is lost.
+checks that they agree and that no line is lost. `tests/clear.rs` lets them delete
+for good and clear as well, over a folder whose files arrive in any order, and
+checks that a new device finds everything there and that nothing else is left.
+`SEEDS=1-50` runs more of these histories.
 
 The library key is random. A header on the remote holds it, locked with the sync
 passphrase. Object names and file hashes are keyed, so a remote sees sizes and

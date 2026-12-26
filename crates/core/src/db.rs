@@ -7,6 +7,60 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::error::{Error, Result};
 
+/// What the remotes hold. Kept apart because format 1 had it in another shape.
+const OBJECTS: &str = "
+CREATE TABLE objects (
+  id INTEGER PRIMARY KEY,
+  remote INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  locator TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,       -- 0 to do, 1 applied, 2 gone, 3 unreadable
+  at INTEGER NOT NULL,                   -- when it was first seen here, or found to be gone
+  written INTEGER NOT NULL DEFAULT 0,    -- when a pack was written, by a clock that all devices keep in step
+  due INTEGER,                           -- from when a pack is to be written anew, because of something deleted for good
+  spent INTEGER,                         -- since when nothing in a pack is of use
+  -- Kept up to date by the triggers below.
+  bytes INTEGER NOT NULL DEFAULT 0,      -- size of everything in a pack
+  bytes_live INTEGER NOT NULL DEFAULT 0,
+  live INTEGER NOT NULL DEFAULT 0,       -- number of things in it that are of use
+  UNIQUE (remote, name)
+);
+CREATE INDEX objects_todo ON objects(remote, name) WHERE done = 0;
+-- What each pack holds. `live` is what may stand in no other pack.
+CREATE TABLE pack_items (
+  entity TEXT NOT NULL,
+  key TEXT NOT NULL,
+  pack INTEGER NOT NULL,                 -- id of the object
+  size INTEGER NOT NULL,
+  live INTEGER NOT NULL,
+  PRIMARY KEY (entity, key, pack)
+) WITHOUT ROWID;
+CREATE INDEX pack_items_pack ON pack_items(pack);
+CREATE TRIGGER pack_items_added AFTER INSERT ON pack_items BEGIN
+  UPDATE objects SET bytes = bytes + new.size, bytes_live = bytes_live + new.size * new.live, live = live + new.live WHERE id = new.pack;
+END;
+CREATE TRIGGER pack_items_changed AFTER UPDATE ON pack_items BEGIN
+  UPDATE objects SET bytes = bytes + new.size - old.size, live = live + new.live - old.live,
+    bytes_live = bytes_live + new.size * new.live - old.size * old.live WHERE id = new.pack;
+END;
+CREATE TRIGGER pack_items_removed AFTER DELETE ON pack_items BEGIN
+  UPDATE objects SET bytes = bytes - old.size, bytes_live = bytes_live - old.size * old.live, live = live - old.live WHERE id = old.pack;
+END;
+";
+
+/// What this device has put into a folder until the program that carries the
+/// files has uploaded it.
+const UNDERWAY: &str = "
+CREATE TABLE underway (
+  remote INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (remote, name)
+) WITHOUT ROWID;
+";
+
 const SCHEMA: &str = "
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 
@@ -24,6 +78,7 @@ CREATE TABLE notes (
   trash_root TEXT,                       -- the note that was thrown away and took this one along
   trash_parent TEXT,                     -- where it goes back to
   purged INTEGER NOT NULL DEFAULT 0,     -- gone for good; the row stays so that other devices learn of it
+  seen TEXT,                             -- once purged, the edits that the device knew of which did it
   state_clock TEXT NOT NULL,             -- for protected, trashed_at, trash_* and purged
   created_at INTEGER NOT NULL,
   edited_at INTEGER NOT NULL,
@@ -102,7 +157,8 @@ CREATE TABLE files (
   created_at INTEGER NOT NULL,
   here INTEGER NOT NULL,                 -- the bytes are on this device
   sealed INTEGER NOT NULL DEFAULT 0,     -- stored encrypted on this device
-  clock TEXT NOT NULL
+  clock TEXT NOT NULL,
+  unused_since INTEGER                   -- when it was found that nothing shows it any more
 );
 CREATE INDEX files_away ON files(hash) WHERE here = 0;
 
@@ -123,6 +179,7 @@ CREATE TABLE links (from_id TEXT NOT NULL, to_id TEXT NOT NULL, PRIMARY KEY (fro
 CREATE INDEX links_to ON links(to_id);
 CREATE TABLE tags (tag TEXT NOT NULL, note_id TEXT NOT NULL, PRIMARY KEY (tag, note_id)) WITHOUT ROWID;
 CREATE INDEX tags_note ON tags(note_id);
+-- A `?` in place of a hash: the note is locked, and which files it shows is not known.
 CREATE TABLE file_uses (hash TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY (hash, owner)) WITHOUT ROWID;
 CREATE INDEX file_uses_owner ON file_uses(owner);
 CREATE VIRTUAL TABLE search USING fts5(
@@ -137,7 +194,8 @@ CREATE TABLE remotes (
   config TEXT NOT NULL,
   cursor TEXT,
   synced_at INTEGER,
-  paused INTEGER NOT NULL DEFAULT 0
+  paused INTEGER NOT NULL DEFAULT 0,
+  listed_at INTEGER                      -- when all of its objects were last listed
 );
 CREATE TABLE dirty (
   remote INTEGER NOT NULL,
@@ -146,27 +204,34 @@ CREATE TABLE dirty (
   turn INTEGER NOT NULL,                 -- changes whenever the entry is marked again
   PRIMARY KEY (remote, entity, key)
 ) WITHOUT ROWID;
-CREATE TABLE objects (
-  remote INTEGER NOT NULL,
-  name TEXT NOT NULL,
-  locator TEXT NOT NULL,
-  size INTEGER NOT NULL,
-  done INTEGER NOT NULL DEFAULT 0,       -- 0 to do, 1 applied, 2 gone, 3 unreadable
-  PRIMARY KEY (remote, name)
-) WITHOUT ROWID;
-CREATE INDEX objects_todo ON objects(remote, name) WHERE done = 0;
--- What small packs hold, so that many of them can be rolled into one.
-CREATE TABLE pack_items (
-  remote INTEGER NOT NULL,
-  pack TEXT NOT NULL,
-  entity TEXT NOT NULL,
-  key TEXT NOT NULL,
-  PRIMARY KEY (remote, pack, entity, key)
-) WITHOUT ROWID;
+{OBJECTS}
+{UNDERWAY}
 CREATE TABLE sent_files (remote INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (remote, hash)) WITHOUT ROWID;
 ";
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 3;
+
+/// From format 1, which knew the contents of small packs only. The large ones
+/// are read once more to learn what is in them.
+const FROM_1: &str = "
+DROP INDEX objects_todo;
+ALTER TABLE objects RENAME TO old_objects;
+ALTER TABLE pack_items RENAME TO old_pack_items;
+{OBJECTS}
+INSERT INTO objects (remote, name, locator, size, done, at)
+  SELECT remote, name, locator, size, done, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM old_objects;
+INSERT INTO pack_items
+  SELECT i.entity, i.key, o.id, 1, 1 FROM old_pack_items i JOIN objects o ON o.remote = i.remote AND o.name = i.pack;
+UPDATE objects SET done = 0
+  WHERE done = 1 AND name GLOB 'hn1-????????-[ps]-*' AND id NOT IN (SELECT pack FROM pack_items);
+UPDATE objects SET done = 1 WHERE done = 0 AND name GLOB 'hn1-????????-m-*';
+DROP TABLE old_objects;
+DROP TABLE old_pack_items;
+ALTER TABLE files ADD COLUMN unused_since INTEGER;
+ALTER TABLE notes ADD COLUMN seen TEXT;
+ALTER TABLE remotes ADD COLUMN listed_at INTEGER;
+{UNDERWAY}
+";
 
 fn tune(db: &Connection) -> Result<()> {
     db.busy_timeout(Duration::from_secs(10))?;
@@ -182,8 +247,18 @@ pub(crate) fn open_writer(path: &Path) -> Result<Connection> {
     // cut can't take back a paragraph that was already saved.
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = FAST;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let build = |sql: &str| {
+        let sql = sql.replace("{OBJECTS}", OBJECTS).replace("{UNDERWAY}", UNDERWAY);
+        let done = db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {VERSION}; COMMIT;"));
+        if done.is_err() {
+            let _ = db.execute_batch("ROLLBACK");
+        }
+        done
+    };
     match version {
-        0 => db.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;"))?,
+        0 => build(SCHEMA)?,
+        1 => build(FROM_1)?,
+        2 => build(UNDERWAY)?,
         VERSION => {}
         newer => {
             return Err(Error::invalid(format!(

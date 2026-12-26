@@ -14,14 +14,18 @@ use serde_bytes::ByteBuf;
 use serde_json::{Map, Value};
 
 use crate::ROOT;
-use crate::content::{Body, body, decode, files};
+use crate::content::{Body, UNKNOWN, body, decode, files_of_any_kind};
 use crate::crypto::WrappedKey;
 use crate::error::{Error, Result};
 use crate::history::Reason;
 use crate::ids::{Versions, now_ms};
-use crate::library::{Entity, Write};
-use crate::notes::branch_key;
+use crate::library::{Entity, Place, Write};
+use crate::notes::{branch_key, first_parent, is_live};
 use crate::protect::{SETTING as PROTECTION, spare_setting};
+
+/// When another device deletes a note for good, it clears the remote itself.
+/// Should it not get that far, this one does it a day later.
+pub(super) const LATER: i64 = 86_400_000;
 
 /// The entity's name and its encoded state. Kept apart so that a version that
 /// doesn't know an entity can step over it.
@@ -44,6 +48,9 @@ struct NoteState {
     trash_parent: Option<String>,
     purged: bool,
     state_clock: String,
+    /// Of a purged note: the edits that the device knew of which did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,6 +74,9 @@ struct ContentState {
     words: u32,
     chars: u32,
     edited_at: i64,
+    /// The files an encrypted body shows, for devices that can't open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +93,8 @@ struct RevisionState {
     versions: String,
     deleted: bool,
     clock: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -133,13 +145,25 @@ fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     rmp_serde::from_slice(bytes).map_err(|e| Error::Damaged(e.to_string()))
 }
 
+/// The files something encrypted shows, unless this device doesn't know them.
+fn shown(db: &Connection, sealed: bool, owner: &str) -> Result<Option<Vec<String>>> {
+    if !sealed {
+        return Ok(None);
+    }
+    let files: Vec<String> = db
+        .prepare_cached("SELECT hash FROM file_uses WHERE owner = ?")?
+        .query_map([owner], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(if files.iter().any(|f| f == UNKNOWN) { None } else { Some(files) })
+}
+
 /// Reads the present state of one thing. `None` if it no longer exists here.
 pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<Record>> {
     let bytes = match entity {
         Entity::Note => db
             .prepare_cached(
                 "SELECT kind, created_at, title, sealed_title, title_clock, meta, meta_clocks, protected,
-                   trashed_at, trash_root, trash_parent, purged, state_clock FROM notes WHERE id = ?",
+                   trashed_at, trash_root, trash_parent, purged, state_clock, seen FROM notes WHERE id = ?",
             )?
             .query_row([key], |r| {
                 Ok(NoteState {
@@ -157,6 +181,7 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
                     trash_parent: r.get(10)?,
                     purged: r.get(11)?,
                     state_clock: r.get(12)?,
+                    seen: r.get(13)?,
                 })
             })
             .optional()?
@@ -193,6 +218,7 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
                     words,
                     chars,
                     edited_at,
+                    files: shown(db, b.sealed, key)?,
                 }))
             }
         },
@@ -214,10 +240,14 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
                     versions: r.get(8)?,
                     deleted: r.get(9)?,
                     clock: r.get(10)?,
+                    files: None,
                 })
             })
             .optional()?
-            .map(|s| pack(&s)),
+            .map(|mut s| {
+                s.files = shown(db, s.sealed && !s.deleted, &format!("revision {key}"))?;
+                pack(&s)
+            }),
         Entity::Relation => db
             .prepare_cached("SELECT from_id, to_id, label, deleted, clock FROM relations WHERE id = ?")?
             .query_row([key], |r| {
@@ -269,6 +299,20 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
     Ok(bytes.transpose()?.map(|b| Record(entity.name().into(), ByteBuf::from(b))))
 }
 
+/// What a record that was just read tells about the pack it stood in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Worth {
+    /// It brought the state this device now has.
+    New,
+    /// This device had the very same state, and so had the remote.
+    Same,
+    /// This device has a newer state.
+    Old,
+    /// The state here is now made from this one and another. It goes to the
+    /// remote as well, where it takes the place of both.
+    Joined,
+}
+
 /// What applying records led to.
 #[derive(Default)]
 pub(super) struct Applied {
@@ -276,14 +320,16 @@ pub(super) struct Applied {
     pub check: BTreeSet<String>,
     /// Notes where two devices changed the same words.
     pub conflicts: BTreeSet<String>,
+    /// New notes with what was written into notes that another device deleted.
+    pub rescued: BTreeSet<String>,
 }
 
 impl Write<'_> {
-    /// Merges one record into the library. Returns its key.
-    pub(super) fn apply(&self, record: &Record, out: &mut Applied) -> Result<Option<(Entity, String)>> {
+    /// Merges one record into the library. Returns its key and what it is worth.
+    pub(super) fn apply(&self, record: &Record, out: &mut Applied) -> Result<Option<(Entity, String, Worth)>> {
         let Some(entity) = Entity::parse(&record.0) else { return Ok(None) };
         let bytes = &record.1;
-        let key = match entity {
+        let (key, worth) = match entity {
             Entity::Note => self.apply_note(unpack(bytes)?, out)?,
             Entity::Branch => self.apply_branch(unpack(bytes)?, out)?,
             Entity::Content => self.apply_content(unpack(bytes)?, out)?,
@@ -293,7 +339,7 @@ impl Write<'_> {
             Entity::Writing => self.apply_writing(unpack(bytes)?)?,
             Entity::Setting => self.apply_setting(unpack(bytes)?)?,
         };
-        Ok(Some((entity, key)))
+        Ok(Some((entity, key, worth)))
     }
 
     fn observe(&self, clock: &str) {
@@ -301,30 +347,27 @@ impl Write<'_> {
     }
 
     /// The remote has just shown that it holds this very state.
-    fn unmark(&self, entity: Entity, key: &str) -> Result<()> {
-        self.tx.prepare_cached("DELETE FROM dirty WHERE remote = ? AND entity = ? AND key = ?")?.execute(params![
-            self.remote,
-            entity.name(),
-            key
-        ])?;
-        Ok(())
+    fn unmark(&self, entity: Entity, key: &str) -> Result<Worth> {
+        let waiting = self
+            .tx
+            .prepare_cached("DELETE FROM dirty WHERE remote = ? AND entity = ? AND key = ?")?
+            .execute(params![self.remote, entity.name(), key])?;
+        // As long as it was waiting, no other pack there held it.
+        Ok(if waiting > 0 { Worth::New } else { Worth::Same })
     }
 
-    /// The clock of a row, and what to do with a record that carries `clock`.
-    fn newer(&self, entity: Entity, key: &str, sql: &str, args: &[&str], clock: &str) -> Result<bool> {
+    /// Whether a record with this clock has to be stored, and what it is worth.
+    fn newer(&self, entity: Entity, key: &str, sql: &str, args: &[&str], clock: &str) -> Result<(bool, Worth)> {
         self.observe(clock);
         let known: Option<String> =
             self.tx.prepare_cached(sql)?.query_row(rusqlite::params_from_iter(args), |r| r.get(0)).optional()?;
         match known.as_deref().map(|k| clock.cmp(k)) {
             None | Some(Ordering::Greater) => {
                 self.mark(entity, key)?;
-                Ok(true)
+                Ok((true, Worth::New))
             }
-            Some(Ordering::Equal) => {
-                self.unmark(entity, key)?;
-                Ok(false)
-            }
-            Some(Ordering::Less) => Ok(false),
+            Some(Ordering::Equal) => Ok((false, self.unmark(entity, key)?)),
+            Some(Ordering::Less) => Ok((false, Worth::Old)),
         }
     }
 
@@ -340,10 +383,10 @@ impl Write<'_> {
         Ok(())
     }
 
-    fn apply_note(&self, note: NoteState, out: &mut Applied) -> Result<String> {
+    fn apply_note(&self, note: NoteState, out: &mut Applied) -> Result<(String, Worth)> {
         let id = note.id;
         if id == ROOT {
-            return Ok(id);
+            return Ok((id, Worth::Old));
         }
         self.ensure_note(&id)?;
         for clock in [&note.title_clock, &note.state_clock] {
@@ -353,8 +396,16 @@ impl Write<'_> {
             .tx
             .prepare_cached("SELECT title_clock, state_clock, meta, meta_clocks, purged FROM notes WHERE id = ?")?
             .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        // Whatever else happened to it, a note that was deleted for good stays so.
+        let ends = note.purged && !purged;
+        let gone = note.purged || purged;
+        if ends {
+            self.rescue(&id, &state_clock, &note.state_clock, note.seen.as_deref(), out)?;
+        }
         let mut changed = false;
-        let mut same = title_clock == note.title_clock && state_clock == note.state_clock;
+        let mut same = title_clock == note.title_clock && state_clock == note.state_clock && purged == note.purged;
+        // Whether anything here is newer than in the record.
+        let mut ahead = title_clock > note.title_clock || state_clock > note.state_clock || (purged && !note.purged);
         if note.title_clock > title_clock {
             self.tx.execute(
                 "UPDATE notes SET kind = ?, created_at = ?, title = ?, sealed_title = ?, title_clock = ?,
@@ -371,32 +422,46 @@ impl Write<'_> {
             )?;
             changed = true;
         }
-        if note.state_clock > state_clock {
+        if note.state_clock > state_clock || ends {
             self.tx.execute(
-                "UPDATE notes SET protected = ?, trashed_at = ?, trash_root = ?, trash_parent = ?, purged = ?, state_clock = ? WHERE id = ?",
+                "UPDATE notes SET protected = ?, trashed_at = ?, trash_root = ?, trash_parent = ?, purged = ?,
+                   seen = COALESCE(seen, ?), state_clock = MAX(state_clock, ?) WHERE id = ?",
                 params![
                     note.protected,
                     note.trashed_at,
                     note.trash_root,
                     note.trash_parent,
-                    note.purged,
+                    gone,
+                    note.seen,
                     note.state_clock,
                     id
                 ],
             )?;
             out.check.insert(id.clone());
             changed = true;
-            if note.purged && !purged {
-                self.erase(&id)?;
-            }
         }
-        let gone: bool = self.tx.query_row("SELECT purged FROM notes WHERE id = ?", [&id], |r| r.get(0))?;
-        if !gone {
+        if gone {
+            if changed {
+                // Notes inside it that are still here need another place.
+                let inside: Vec<String> = self
+                    .tx
+                    .prepare_cached("SELECT note_id FROM branches WHERE parent_id = ? AND deleted = 0")?
+                    .query_map([&id], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                out.check.extend(inside);
+                // Again if it was gone before, for a late record may have
+                // brought back its title.
+                self.erase(&id, now_ms() + LATER)?;
+            }
+        } else {
             let (mine, theirs): (Map<String, Value>, Map<String, Value>) =
                 (serde_json::from_str(&meta)?, serde_json::from_str(&note.meta)?);
             let (mut meta, mut meta_clocks) = (mine, serde_json::from_str::<Map<String, Value>>(&clocks)?);
             let their_clocks: Map<String, Value> = serde_json::from_str(&note.meta_clocks)?;
             same &= meta_clocks == their_clocks;
+            ahead |= meta_clocks.iter().any(|(name, mine)| {
+                mine.as_str().unwrap_or("") > their_clocks.get(name).and_then(Value::as_str).unwrap_or("")
+            });
             let mut fresh = false;
             for (name, clock) in their_clocks {
                 let stamp = clock.as_str().unwrap_or("");
@@ -416,19 +481,82 @@ impl Write<'_> {
             }
         }
         if changed {
-            self.index(&id)?;
+            if !gone {
+                self.index(&id)?;
+            }
             self.changed_note(&id);
-            self.mark(Entity::Note, &id)?;
-        } else if same {
-            self.unmark(Entity::Note, &id)?;
         }
-        Ok(id)
+        let worth = match (changed, ahead) {
+            (true, true) => {
+                self.mark_everywhere(Entity::Note, &id)?;
+                Worth::Joined
+            }
+            (true, false) => {
+                self.mark(Entity::Note, &id)?;
+                Worth::New
+            }
+            (false, _) if same => self.unmark(Entity::Note, &id)?,
+            (false, _) => Worth::Old,
+        };
+        Ok((id, worth))
     }
 
-    fn apply_branch(&self, branch: BranchState, out: &mut Applied) -> Result<String> {
+    /// Another device deletes a note for good. What it never saw of the text, or
+    /// what was taken out of the trash here since, lives on in a new note.
+    fn rescue(&self, id: &str, mine: &str, theirs: &str, seen: Option<&str>, out: &mut Applied) -> Result<()> {
+        let Some(text) = body(&self.tx, id)? else { return Ok(()) };
+        let unseen = match seen {
+            Some(seen) => !Versions::parse(seen).contains(&text.versions),
+            None => text.clock.as_str() > theirs,
+        };
+        let (live, trash_parent): (bool, Option<String>) =
+            self.tx.query_row("SELECT trashed_at IS NULL, trash_parent FROM notes WHERE id = ?", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        if !unseen && !(live && mine > theirs) {
+            return Ok(());
+        }
+        // The name comes from what it is, so that all devices with the same text
+        // save it once.
+        let copy = &blake3::hash(format!("{id} {}", text.versions.to_text()).as_bytes()).to_hex()[..16];
+        if self.tx.prepare_cached("SELECT 1 FROM notes WHERE id = ?")?.exists([copy])? {
+            return Ok(());
+        }
+        self.copy(id, copy).map_err(|e| match e {
+            // It is encrypted under its name. To change that takes the password.
+            Error::Locked => Error::invalid(
+                "Another device deleted a protected note that you have written in here. Unlock your protected notes, so that your text can be kept.",
+            ),
+            other => other,
+        })?;
+        let mut home = trash_parent.filter(|parent| is_live(&self.tx, parent).unwrap_or(false));
+        if home.is_none() {
+            home = first_parent(&self.tx, id)?;
+        }
+        let home = home.unwrap_or_else(|| ROOT.into());
+        self.place(copy, &home, &Place::Last)?;
+        for (entity, key) in [(Entity::Note, copy), (Entity::Content, copy), (Entity::Branch, &branch_key(&home, copy))]
+        {
+            self.mark_everywhere(entity, key)?;
+        }
+        out.check.insert(copy.to_owned());
+        out.rescued.insert(copy.to_owned());
+        Ok(())
+    }
+
+    fn is_purged(&self, id: &str) -> Result<bool> {
+        Ok(self.tx.prepare_cached("SELECT 1 FROM notes WHERE id = ? AND purged = 1")?.exists([id])?)
+    }
+
+    fn apply_branch(&self, branch: BranchState, out: &mut Applied) -> Result<(String, Worth)> {
         let key = branch_key(&branch.parent, &branch.note);
+        if self.is_purged(&branch.note)? {
+            self.observe(&branch.clock);
+            return Ok((key, Worth::Old));
+        }
         let sql = "SELECT clock FROM branches WHERE parent_id = ? AND note_id = ?";
-        if self.newer(Entity::Branch, &key, sql, &[&branch.parent, &branch.note], &branch.clock)? {
+        let (store, worth) = self.newer(Entity::Branch, &key, sql, &[&branch.parent, &branch.note], &branch.clock)?;
+        if store {
             self.tx.prepare_cached("INSERT OR REPLACE INTO branches VALUES (?, ?, ?, ?, ?)")?.execute(params![
                 branch.parent,
                 branch.note,
@@ -440,18 +568,19 @@ impl Write<'_> {
             self.changed_note(&branch.note);
             out.check.insert(branch.note);
         }
-        Ok(key)
+        Ok((key, worth))
     }
 
-    fn apply_content(&self, content: ContentState, out: &mut Applied) -> Result<String> {
+    fn apply_content(&self, content: ContentState, out: &mut Applied) -> Result<(String, Worth)> {
         let id = content.note.clone();
         self.observe(&content.clock);
         self.ensure_note(&id)?;
         let (kind, purged): (String, bool) =
             self.tx.query_row("SELECT kind, purged FROM notes WHERE id = ?", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         if purged {
-            return Ok(id);
+            return Ok((id, Worth::Old));
         }
+        let files = content.files;
         let count = Count { words: content.words, chars: content.chars };
         let edited_at = content.edited_at;
         let theirs = Body {
@@ -464,22 +593,42 @@ impl Write<'_> {
         };
         let Some(mine) = body(&self.tx, &id)? else {
             self.accept(&id, &theirs, count, edited_at)?;
+            self.learn_uses(&id, files)?;
             self.mark(Entity::Content, &id)?;
-            return Ok(id);
+            return Ok((id, Worth::New));
         };
-        match mine.versions.compare(&theirs.versions) {
+        let worth = match mine.versions.compare(&theirs.versions) {
             Some(Ordering::Equal) => self.unmark(Entity::Content, &id)?,
-            Some(Ordering::Greater) => {}
+            Some(Ordering::Greater) => Worth::Old,
             Some(Ordering::Less) => {
                 self.accept(&id, &theirs, count, edited_at)?;
                 self.mark(Entity::Content, &id)?;
+                Worth::New
             }
             None => {
                 out.check.insert(id.clone());
                 self.reconcile(&id, &kind, mine, theirs, count, edited_at, out)?;
+                self.mark_everywhere(Entity::Content, &id)?;
+                Worth::Joined
             }
+        };
+        if matches!(worth, Worth::New | Worth::Joined) {
+            self.learn_uses(&id, files)?;
         }
-        Ok(id)
+        Ok((id, worth))
+    }
+
+    /// What a body from another device shows, if it can't be opened here now.
+    fn learn_uses(&self, owner: &str, files: Option<Vec<String>>) -> Result<()> {
+        let unknown: bool = self
+            .tx
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM file_uses WHERE owner = ? AND hash = ?)")?
+            .query_row([owner, UNKNOWN], |r| r.get(0))?;
+        if let (true, Some(files)) = (unknown, files) {
+            self.put_file_uses(owner, &files)?;
+            self.derive_file_uses(owner)?;
+        }
+        Ok(())
     }
 
     /// Replaces the content with a state from another device.
@@ -508,8 +657,7 @@ impl Write<'_> {
         if mine.hash == theirs.hash {
             // Both arrived at the same text, usually by the same merge.
             let clock = mine.clock.clone().max(theirs.clock);
-            self.store_body(id, &Body { versions, clock, merged: mine.merged && theirs.merged, ..mine })?;
-            return self.mark(Entity::Content, id);
+            return self.store_body(id, &Body { versions, clock, merged: mine.merged && theirs.merged, ..mine });
         }
         let i_am_newer = (&mine.clock, &mine.hash) > (&theirs.clock, &theirs.hash);
         // Two different merges of the same edits must not be merged again and
@@ -529,16 +677,14 @@ impl Write<'_> {
             )?;
             versions.bump(self.lib.device());
             let mine_at: i64 = self.tx.query_row("SELECT edited_at FROM notes WHERE id = ?", [id], |r| r.get(0))?;
-            self.put_body(id, &result.doc, &versions, &self.stamp(), true, edited_at.max(mine_at))?;
-            return self.mark_everywhere(Entity::Content, id);
+            return self.put_body(id, &result.doc, &versions, &self.stamp(), true, edited_at.max(mine_at));
         }
         self.keep_loser(id, if i_am_newer { &theirs } else { &mine }, out)?;
         if i_am_newer {
-            self.store_body(id, &Body { versions, ..mine })?;
+            self.store_body(id, &Body { versions, ..mine })
         } else {
-            self.accept(id, &Body { versions, ..theirs }, count, edited_at)?;
+            self.accept(id, &Body { versions, ..theirs }, count, edited_at)
         }
-        self.mark(Entity::Content, id)
     }
 
     /// Saves the version that didn't win. Its id comes from what it is, so all
@@ -567,18 +713,15 @@ impl Write<'_> {
         self.mark_everywhere(Entity::Revision, name)
     }
 
-    fn apply_revision(&self, revision: RevisionState) -> Result<String> {
+    fn apply_revision(&self, revision: RevisionState) -> Result<(String, Worth)> {
         let id = revision.id;
+        if self.is_purged(&revision.note)? {
+            self.observe(&revision.clock);
+            return Ok((id, Worth::Old));
+        }
         let sql = "SELECT clock FROM revisions WHERE id = ?";
-        if self.newer(Entity::Revision, &id, sql, &[&id], &revision.clock)? {
-            let purged: Option<bool> = self
-                .tx
-                .prepare_cached("SELECT purged FROM notes WHERE id = ?")?
-                .query_row([&revision.note], |r| r.get(0))
-                .optional()?;
-            if purged == Some(true) {
-                return Ok(id);
-            }
+        let (store, worth) = self.newer(Entity::Revision, &id, sql, &[&id], &revision.clock)?;
+        if store {
             self.tx
                 .prepare_cached("INSERT OR REPLACE INTO revisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?
                 .execute(params![
@@ -595,22 +738,25 @@ impl Write<'_> {
                     revision.deleted,
                     revision.clock
                 ])?;
-            let owner = format!("revision {id}");
-            self.tx.prepare_cached("DELETE FROM file_uses WHERE owner = ?")?.execute([&owner])?;
-            if !revision.deleted && !revision.sealed {
-                for hash in files("text", &decode(&revision.body)?) {
-                    self.tx
-                        .prepare_cached("INSERT OR IGNORE INTO file_uses VALUES (?, ?)")?
-                        .execute([&hash, &owner])?;
-                }
-            }
+            let shown = match (revision.deleted, revision.sealed) {
+                (true, _) => Vec::new(),
+                (false, true) => revision.files.unwrap_or_else(|| vec![UNKNOWN.into()]),
+                // The note it belongs to, and with it the kind, may not be here yet.
+                (false, false) => files_of_any_kind(&decode(&revision.body)?),
+            };
+            self.put_file_uses(&format!("revision {id}"), &shown)?;
         }
-        Ok(id)
+        Ok((id, worth))
     }
 
-    fn apply_relation(&self, relation: RelationState) -> Result<String> {
+    fn apply_relation(&self, relation: RelationState) -> Result<(String, Worth)> {
+        if self.is_purged(&relation.from)? || self.is_purged(&relation.to)? {
+            self.observe(&relation.clock);
+            return Ok((relation.id, Worth::Old));
+        }
         let sql = "SELECT clock FROM relations WHERE id = ?";
-        if self.newer(Entity::Relation, &relation.id, sql, &[&relation.id], &relation.clock)? {
+        let (store, worth) = self.newer(Entity::Relation, &relation.id, sql, &[&relation.id], &relation.clock)?;
+        if store {
             self.tx.execute(
                 "INSERT OR REPLACE INTO relations VALUES (?, ?, ?, ?, ?, ?)",
                 params![relation.id, relation.from, relation.to, relation.label, relation.deleted, relation.clock],
@@ -618,10 +764,10 @@ impl Write<'_> {
             self.changed_note(&relation.from);
             self.changed_note(&relation.to);
         }
-        Ok(relation.id)
+        Ok((relation.id, worth))
     }
 
-    fn apply_file(&self, file: FileState) -> Result<String> {
+    fn apply_file(&self, file: FileState) -> Result<(String, Worth)> {
         if !crate::files::valid_hash(&file.hash) {
             return Err(Error::Damaged("A synced file has an invalid name.".into()));
         }
@@ -629,7 +775,8 @@ impl Write<'_> {
         self.observe(&file.clock);
         if self.tx.prepare_cached(sql)?.exists([&file.hash])? {
             // Files never change, so any two records of one say the same.
-            self.unmark(Entity::File, &file.hash)?;
+            let worth = self.unmark(Entity::File, &file.hash)?;
+            Ok((file.hash, worth))
         } else {
             self.tx.execute(
                 "INSERT INTO files (hash, size, mime, name, width, height, animated, created_at, here, clock)
@@ -647,31 +794,33 @@ impl Write<'_> {
                 ],
             )?;
             self.mark(Entity::File, &file.hash)?;
+            Ok((file.hash, Worth::New))
         }
-        Ok(file.hash)
     }
 
-    fn apply_writing(&self, day: WritingState) -> Result<String> {
+    fn apply_writing(&self, day: WritingState) -> Result<(String, Worth)> {
         let key = format!("{}/{}/{}", day.day, day.device, day.book);
         let sql = "SELECT clock FROM writing WHERE day = ? AND device = ? AND book = ?";
-        if self.newer(Entity::Writing, &key, sql, &[&day.day, &day.device, &day.book], &day.clock)? {
+        let (store, worth) = self.newer(Entity::Writing, &key, sql, &[&day.day, &day.device, &day.book], &day.clock)?;
+        if store {
             self.tx.execute(
                 "INSERT OR REPLACE INTO writing VALUES (?, ?, ?, ?, ?, ?)",
                 params![day.day, day.device, day.book, day.added, day.removed, day.clock],
             )?;
         }
-        Ok(key)
+        Ok((key, worth))
     }
 
-    fn apply_setting(&self, setting: SettingState) -> Result<String> {
+    fn apply_setting(&self, setting: SettingState) -> Result<(String, Worth)> {
         let sql = "SELECT clock FROM settings WHERE key = ?";
         if setting.key == PROTECTION {
             self.keep_other_key(&setting)?;
         }
-        if self.newer(Entity::Setting, &setting.key, sql, &[&setting.key], &setting.clock)? {
+        let (store, worth) = self.newer(Entity::Setting, &setting.key, sql, &[&setting.key], &setting.clock)?;
+        if store {
             self.put_setting(&setting.key, &setting.value, &setting.clock)?;
         }
-        Ok(setting.key)
+        Ok((setting.key, worth))
     }
 
     /// Two devices each chose a password before they met. Notes are encrypted
@@ -691,5 +840,28 @@ impl Write<'_> {
             self.mark_everywhere(Entity::Setting, &name)?;
         }
         Ok(())
+    }
+}
+
+/// The title, properties and words in a record.
+#[cfg(test)]
+pub(super) fn words(record: &Record) -> String {
+    let text = |sealed: bool, body: &[u8]| {
+        if sealed || body.is_empty() { String::new() } else { huangnotes_doc::text::plain(&decode(body).unwrap()) }
+    };
+    match Entity::parse(&record.0) {
+        Some(Entity::Note) => {
+            let note: NoteState = unpack(&record.1).unwrap();
+            format!("{} {}", note.title, note.meta)
+        }
+        Some(Entity::Content) => {
+            let content: ContentState = unpack(&record.1).unwrap();
+            text(content.sealed, &content.body)
+        }
+        Some(Entity::Revision) => {
+            let revision: RevisionState = unpack(&record.1).unwrap();
+            format!("{} {}", revision.title, text(revision.sealed, &revision.body))
+        }
+        _ => String::new(),
     }
 }

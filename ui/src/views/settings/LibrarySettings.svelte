@@ -6,15 +6,12 @@
   import Button from '../../lib/ui/Button.svelte';
   import { ask } from '../../lib/ui/dialogs.svelte';
   import Field from '../../lib/ui/Field.svelte';
-  import { number } from '../../lib/words';
+  import { bytes, number } from '../../lib/words';
 
   let info = $state.raw<LibraryInfo | null>(null);
   let backups = $state(7);
   void attempt(() => call<LibraryInfo>('library.info')).then((found) => found && (info = found));
   void attempt(() => call<number | null>('local.get', { key: 'backups' })).then((n) => (backups = n ?? 7));
-
-  const size = (bytes: number) =>
-    bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
 
   const reveal = () => attempt(() => invoke('open_folder'));
 
@@ -31,7 +28,7 @@
       <dt>Words</dt>
       <dd class="numeral">{number(info.words)}</dd>
       <dt>Pictures, video and sound</dt>
-      <dd class="numeral">{number(info.files)}, {size(info.fileBytes)}</dd>
+      <dd class="numeral">{number(info.files)}, {bytes(info.fileBytes)}</dd>
       <dt>Folder</dt>
       <dd class="path">{info.folder}</dd>
       <dt>Version</dt>

@@ -1,0 +1,730 @@
+use std::sync::Arc;
+
+use huangnotes_remote::{Limits, Listing};
+use parking_lot::Mutex;
+
+use super::*;
+use crate::FileInfo;
+
+/// A folder that another program carries between devices. Each device has its
+/// own copy, and what others changed gets there late and in any order.
+#[derive(Clone)]
+struct Carried {
+    all: Arc<Mutex<Folders>>,
+    me: usize,
+}
+
+#[derive(Default)]
+struct Folders {
+    copies: Vec<BTreeMap<String, Vec<u8>>>,
+    /// Folder, name and content, or `None` for a deletion.
+    underway: Vec<(usize, String, Option<Vec<u8>>)>,
+}
+
+impl Carried {
+    fn new() -> Self {
+        Self { all: Arc::new(Mutex::new(Folders { copies: vec![BTreeMap::new()], ..Folders::default() })), me: 0 }
+    }
+
+    /// One more device, whose folder begins as a copy of the first.
+    fn another(&self) -> Self {
+        let mut all = self.all.lock();
+        let copy = all.copies[0].clone();
+        all.copies.push(copy);
+        Self { all: self.all.clone(), me: all.copies.len() - 1 }
+    }
+
+    /// Something that is underway arrives.
+    fn carry(&self, dice: &mut dyn FnMut(usize) -> usize) -> bool {
+        let mut all = self.all.lock();
+        if all.underway.is_empty() {
+            return false;
+        }
+        let (to, name, _) = all.underway[dice(all.underway.len())].clone();
+        // A file can't be deleted before it has arrived.
+        let first = all.underway.iter().position(|(t, n, _)| *t == to && *n == name).unwrap();
+        let (_, _, body) = all.underway.remove(first);
+        match body {
+            Some(body) => all.copies[to].insert(name, body),
+            None => all.copies[to].remove(&name),
+        };
+        true
+    }
+
+    fn change(&self, name: &str, body: Option<Vec<u8>>) {
+        let mut all = self.all.lock();
+        for to in (0..all.copies.len()).filter(|to| *to != self.me) {
+            all.underway.push((to, name.to_owned(), body.clone()));
+        }
+        match body {
+            Some(body) => all.copies[self.me].insert(name.to_owned(), body),
+            None => all.copies[self.me].remove(name),
+        };
+    }
+
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        self.all.lock().copies[self.me].clone().into_iter().collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl Remote for Carried {
+    fn limits(&self) -> Limits {
+        Limits { max_object: 8 << 20, push_interval: 0, poll_interval: 1, settle: 3600 }
+    }
+    async fn list(&self, _: Option<&str>) -> huangnotes_remote::Result<Listing> {
+        let object = |(name, body): (&String, &Vec<u8>)| RemoteObject {
+            name: name.clone(),
+            locator: name.clone(),
+            size: body.len() as u64,
+        };
+        Ok(Listing { objects: self.all.lock().copies[self.me].iter().map(object).collect(), cursor: None })
+    }
+    async fn put(&self, name: &str, body: Vec<u8>) -> huangnotes_remote::Result<RemoteObject> {
+        let size = body.len() as u64;
+        self.change(name, Some(body));
+        Ok(RemoteObject { name: name.into(), locator: name.into(), size })
+    }
+    async fn get(&self, object: &RemoteObject) -> huangnotes_remote::Result<Vec<u8>> {
+        let found = self.all.lock().copies[self.me].get(&object.name).cloned();
+        found.ok_or_else(|| RemoteError::Missing(object.name.clone()))
+    }
+    async fn delete(&self, objects: &[RemoteObject]) -> huangnotes_remote::Result<()> {
+        for object in objects {
+            if self.all.lock().copies[self.me].contains_key(&object.name) {
+                self.change(&object.name, None);
+            }
+        }
+        Ok(())
+    }
+    async fn carried(&self, objects: &[RemoteObject]) -> Option<Vec<bool>> {
+        let all = self.all.lock();
+        Some(objects.iter().map(|object| !all.underway.iter().any(|(_, name, _)| *name == object.name)).collect())
+    }
+}
+
+impl<R: Remote + Clone> Device<R> {
+    /// Lets time go by, as far as the clearing can tell.
+    fn wait(&self, hours: i64) {
+        let ms = hours * 3_600_000;
+        self.lib
+            .maintain(|db| {
+                Ok(db.execute_batch(&format!(
+                    "UPDATE objects SET at = at - {ms}, due = due - {ms}, spent = spent - {ms};
+                     UPDATE files SET unused_since = unused_since - {ms};
+                     UPDATE kv SET value = value - {ms} WHERE key LIKE 'strays:%';
+                     UPDATE remotes SET listed_at = listed_at - {ms};"
+                ))?)
+            })
+            .unwrap();
+    }
+
+    /// Whether every file that a note shows is on this device.
+    fn has_all_files(&self) -> bool {
+        let away: i64 = self
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM (SELECT DISTINCT hash FROM file_uses) u LEFT JOIN files f ON f.hash = u.hash WHERE f.here IS NOT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        away == 0
+    }
+
+    fn picture(&self, name: &str) -> FileInfo {
+        self.add_file(&format!("{name}.gif"), format!("GIF89a {name}").as_bytes()).unwrap()
+    }
+
+    fn show(&self, note: &str, picture: Option<&FileInfo>) {
+        let cover = picture.map_or(Value::Null, |p| p.hash.clone().into());
+        self.set_meta(note, json!({ "cover": cover }).as_object().unwrap()).unwrap();
+    }
+}
+
+fn assert_same(one: &BTreeMap<String, String>, other: &BTreeMap<String, String>, what: &str) {
+    let differ = |a: &BTreeMap<String, String>, b: &BTreeMap<String, String>| -> Vec<String> {
+        a.iter().filter(|(k, v)| b.get(*k) != Some(v)).map(|(k, v)| format!("{k} = {v}")).collect()
+    };
+    assert!(
+        one == other,
+        "{what}\nonly in one: {:#?}\nonly in the other: {:#?}",
+        differ(one, other),
+        differ(other, one)
+    );
+}
+
+/// All words on a remote, as someone with the key could read them, and the
+/// number of files there.
+fn on_remote(vault: &Vault, objects: impl IntoIterator<Item = (String, Vec<u8>)>) -> (String, usize) {
+    let (mut words, mut files) = (String::new(), 0);
+    for (name, body) in objects {
+        match vault.split(&name).unwrap().0 {
+            "p" | "s" => {
+                for record in read_pack(vault, &name, &body).unwrap().records {
+                    words.push_str(&records::words(&record));
+                    words.push('\n');
+                }
+            }
+            "b" | "x" => files += 1,
+            _ => {}
+        }
+    }
+    (words, files)
+}
+
+fn in_memory(device: &Device) -> (String, usize) {
+    on_remote(&device.vault, device.remote.names().into_iter().zip(device.remote.bodies()))
+}
+
+#[tokio::test]
+async fn a_note_deleted_for_good_leaves_the_remote() {
+    let (a, b) = pair().await;
+    let others: Vec<String> =
+        (0..6).map(|i| a.add_text(ROOT, &format!("Other {i}"), &[&format!("kept {i}")])).collect();
+    let id = a.add_text(ROOT, "Secret title", &["secret beginning"]);
+    let picture = a.picture("harbour");
+    a.show(&id, Some(&picture));
+    a.sync().await;
+    // Its earlier states lie in several packs, one of them as a kept version.
+    a.keep(&id, "secret version").unwrap();
+    a.write(&id, &["secret middle"]);
+    a.sync().await;
+    b.sync().await;
+    b.write(&id, &["secret end"]);
+    settle(&[&a, &b]).await;
+
+    a.remove(&id, ROOT).unwrap();
+    settle(&[&a, &b]).await;
+    let (words, files) = in_memory(&a);
+    assert!(words.contains("secret end") && files == 1, "what is in the trash can still be taken out");
+
+    a.purge(&id).unwrap();
+    a.sync().await;
+    let (words, files) = in_memory(&a);
+    assert!(!words.to_lowercase().contains("secret"), "{words}");
+    assert_eq!(files, 0);
+    for i in 0..others.len() {
+        assert!(words.contains(&format!("kept {i}")));
+    }
+    // The others only learn of it. Nothing is written twice.
+    let before = a.remote.names();
+    b.sync().await;
+    assert_eq!(b.remote.names(), before);
+    settle(&[&a, &b]).await;
+    let titles: String =
+        b.read().unwrap().query_row("SELECT group_concat(title || meta) FROM notes", [], |r| r.get(0)).unwrap();
+    assert!(!titles.contains("Secret"), "{titles}");
+
+    let c = Device::connect(library(), &a.remote, false).await;
+    c.sync().await;
+    assert_eq!(a.view(), c.view());
+}
+
+/// A remote on which something happens while a pack is being stored.
+#[derive(Clone)]
+struct Meanwhile {
+    remote: MemoryRemote,
+    event: Arc<Mutex<Option<Happening>>>,
+}
+
+type Happening = Box<dyn FnOnce() + Send>;
+
+#[async_trait::async_trait]
+impl Remote for Meanwhile {
+    fn limits(&self) -> Limits {
+        self.remote.limits()
+    }
+    async fn list(&self, cursor: Option<&str>) -> huangnotes_remote::Result<Listing> {
+        self.remote.list(cursor).await
+    }
+    async fn put(&self, name: &str, body: Vec<u8>) -> huangnotes_remote::Result<RemoteObject> {
+        let event = self.event.lock().take();
+        if let Some(event) = event {
+            event();
+        }
+        self.remote.put(name, body).await
+    }
+    async fn get(&self, object: &RemoteObject) -> huangnotes_remote::Result<Vec<u8>> {
+        self.remote.get(object).await
+    }
+    async fn delete(&self, objects: &[RemoteObject]) -> huangnotes_remote::Result<()> {
+        self.remote.delete(objects).await
+    }
+}
+
+#[tokio::test]
+async fn a_note_deleted_while_its_pack_is_on_the_way_leaves_too() {
+    let remote = Meanwhile { remote: MemoryRemote::new(), event: Arc::default() };
+    let a = Device::connect(library(), &remote, true).await;
+    let id = a.add_text(ROOT, "Secret title", &["secret words"]);
+    a.add_text(ROOT, "Stays", &["kept"]);
+    a.sync().await;
+    a.write(&id, &["secret words", "more secret words"]);
+    a.remove(&id, ROOT).unwrap();
+    let (lib, note) = (a.lib.lib.clone(), id.clone());
+    *remote.event.lock() = Some(Box::new(move || lib.purge(&note).unwrap()));
+    a.sync().await;
+    a.sync().await;
+    let (words, _) = on_remote(&a.vault, remote.remote.names().into_iter().zip(remote.remote.bodies()));
+    assert!(!words.to_lowercase().contains("secret") && words.contains("kept"), "{words}");
+}
+
+#[tokio::test]
+async fn emptying_the_trash_clears_everything_in_it() {
+    let (a, _) = pair().await;
+    let folder = a.add(ROOT, "Gone folder");
+    for i in 0..20 {
+        let id = a.add_text(&folder, &format!("Gone {i}"), &[&"gone words ".repeat(20)]);
+        a.show(&id, Some(&a.picture(&format!("gone {i}"))));
+    }
+    a.add_text(ROOT, "Stays", &["kept"]);
+    a.sync().await;
+    assert_eq!(in_memory(&a).1, 20);
+    a.remove(&folder, ROOT).unwrap();
+    a.sync().await;
+    a.empty_trash().unwrap();
+    a.sync().await;
+    let (words, files) = in_memory(&a);
+    assert!(!words.to_lowercase().contains("gone") && words.contains("kept"), "{words}");
+    assert_eq!(files, 0);
+}
+
+#[tokio::test]
+async fn a_file_that_is_shown_again_comes_back() {
+    let (a, b) = pair().await;
+    let (first, second) = (a.add(ROOT, "First"), a.add(ROOT, "Second"));
+    let picture = a.picture("harbour");
+    a.show(&first, Some(&picture));
+    settle(&[&a, &b]).await;
+    // One device shows it in another note while the other deletes the first.
+    b.show(&second, Some(&picture));
+    a.remove(&first, ROOT).unwrap();
+    a.purge(&first).unwrap();
+    a.sync().await;
+    assert_eq!(in_memory(&a).1, 0);
+    settle(&[&a, &b]).await;
+    assert_eq!(in_memory(&a).1, 1);
+    let c = Device::connect(library(), &a.remote, false).await;
+    c.sync().await;
+    assert!(c.has_all_files());
+
+    // Taken out of a note and put back, as undo does.
+    a.show(&second, None);
+    a.sync().await;
+    assert_eq!(in_memory(&a).1, 0);
+    a.show(&second, Some(&picture));
+    a.sync().await;
+    assert_eq!(in_memory(&a).1, 1);
+}
+
+#[tokio::test]
+async fn packs_that_are_mostly_out_of_date_are_written_anew() {
+    let (a, b) = pair().await;
+    let long = |i: usize, round: usize| format!("{i}.{round} {}", "a sentence that takes up some room. ".repeat(6));
+    let ids: Vec<String> = (0..40).map(|i| a.add_text(ROOT, &format!("Note {i}"), &[&long(i, 0)])).collect();
+    a.sync().await;
+    let size = |d: &Device| d.remote.bodies().iter().map(Vec::len).sum::<usize>();
+    let once = size(&a);
+    settle(&[&a, &b]).await;
+    for round in 1..12 {
+        for (i, id) in ids.iter().enumerate() {
+            let device = if (i + round) % 2 == 0 { &a } else { &b };
+            device.write(id, &[&long(i, round)]);
+        }
+        b.sync().await;
+        a.sync().await;
+        b.sync().await;
+    }
+    settle(&[&a, &b]).await;
+    assert!(size(&a) < once * 3, "{} bytes, at first {once}", size(&a));
+    let c = Device::connect(library(), &a.remote, false).await;
+    c.sync().await;
+    assert_eq!(a.view(), c.view());
+}
+
+#[tokio::test]
+async fn what_was_deleted_by_hand_is_sent_again() {
+    let folder = Carried::new();
+    let a = Device::connect(library(), &folder, true).await;
+    let id = a.add_text(ROOT, "One", &["Text."]);
+    a.show(&id, Some(&a.picture("harbour")));
+    a.sync().await;
+    let all: Vec<String> = folder.files().into_iter().map(|(name, _)| name).filter(|n| !n.contains("-key-")).collect();
+    assert!(all.len() >= 2);
+    for name in &all {
+        folder.change(name, None);
+    }
+    a.sync().await;
+    assert_eq!(on_remote(&a.vault, folder.files()).1, 1, "a picture is stored again at once");
+    a.wait(30);
+    a.sync().await;
+    let b = Device::connect(library(), &folder.another(), false).await;
+    b.sync().await;
+    assert_eq!(a.view(), b.view());
+    assert!(b.has_all_files());
+}
+
+#[tokio::test]
+async fn a_library_of_the_first_format_is_brought_up_to_date() {
+    let remote = MemoryRemote::new();
+    let lib = library();
+    for i in 0..30 {
+        lib.add_text(ROOT, &format!("Note {i}"), &[&format!("text {i} ").repeat(20)]);
+    }
+    let a = Device::connect(lib, &remote, true).await;
+    a.sync().await;
+    let small = a.add_text(ROOT, "Small", &["one line"]);
+    a.sync().await;
+    // As the first format had it: only small packs were known by content.
+    a.lib
+        .maintain(|db| {
+            Ok(db.execute_batch(
+                "CREATE TABLE o (remote INTEGER NOT NULL, name TEXT NOT NULL, locator TEXT NOT NULL, size INTEGER NOT NULL,
+                   done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (remote, name)) WITHOUT ROWID;
+                 INSERT INTO o SELECT remote, name, locator, size, done FROM objects;
+                 CREATE TABLE p (remote INTEGER NOT NULL, pack TEXT NOT NULL, entity TEXT NOT NULL, key TEXT NOT NULL,
+                   PRIMARY KEY (remote, pack, entity, key)) WITHOUT ROWID;
+                 INSERT INTO p SELECT o.remote, o.name, i.entity, i.key FROM pack_items i JOIN objects o ON o.id = i.pack
+                   WHERE o.size < 1024;
+                 DROP TABLE pack_items; DROP TABLE objects; DROP TABLE underway;
+                 ALTER TABLE o RENAME TO objects; ALTER TABLE p RENAME TO pack_items;
+                 CREATE INDEX objects_todo ON objects(remote, name) WHERE done = 0;
+                 ALTER TABLE files DROP COLUMN unused_since;
+                 ALTER TABLE notes DROP COLUMN seen;
+                 ALTER TABLE remotes DROP COLUMN listed_at;
+                 PRAGMA user_version = 1;",
+            )?)
+        })
+        .unwrap();
+    let Device { lib, remote, id, vault } = a;
+    let a = Device { lib: lib.reopen(), remote, id, vault };
+
+    // The same tables as in a new library.
+    let tables = |lib: &Library| -> BTreeSet<String> {
+        let db = lib.read().unwrap();
+        let sql = "SELECT t.name || ' ' || c.name || ' ' || c.type || ' ' || c.pk || c.\"notnull\" FROM sqlite_schema t
+                   JOIN pragma_table_info(t.name) c WHERE t.type = 'table'
+                   UNION SELECT type || ' ' || name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'";
+        db.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(tables(&a.lib), tables(&library().lib));
+
+    // The second format lacked one table.
+    a.lib.maintain(|db| Ok(db.execute_batch("DROP TABLE underway; PRAGMA user_version = 2;")?)).unwrap();
+    let Device { lib, remote, id, vault } = a;
+    let a = Device { lib: lib.reopen(), remote, id, vault };
+    assert_eq!(tables(&a.lib), tables(&library().lib));
+
+    // The large pack is read again to learn what is in it. Then it can be cleared.
+    let waiting: i64 =
+        a.read().unwrap().query_row("SELECT COUNT(*) FROM objects WHERE done = 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(waiting, 1);
+    let view = a.view();
+    a.sync().await;
+    assert_eq!(a.view(), view);
+    for row in a.children(ROOT).unwrap().iter().filter(|r| r.id != small) {
+        a.remove(&row.id, ROOT).unwrap();
+    }
+    a.empty_trash().unwrap();
+    a.sync().await;
+    let (words, _) = in_memory(&a);
+    assert!(!words.contains("text 7") && words.contains("one line"), "{words}");
+}
+
+#[tokio::test]
+async fn tells_what_is_not_uploaded_yet() {
+    let folder = Carried::new();
+    let _other = folder.another();
+    let a = Device::connect(library(), &folder, true).await;
+    let look = async || underway(&a.lib, a.id, &a.remote).await.unwrap().unwrap();
+    let mut random = dice(1);
+    while folder.carry(&mut random) {}
+    let id = a.add_text(ROOT, "One", &["Text."]);
+    a.show(&id, Some(&a.picture("harbour")));
+    a.sync().await;
+    let before = look().await;
+    assert_eq!(before.files, 2, "a pack and a picture");
+    assert!(before.bytes > 0 && before.since.is_some());
+    folder.carry(&mut random);
+    let now = look().await;
+    assert!(now.files == 1 && now.bytes < before.bytes);
+
+    // What was deleted before it got away has nowhere to go any more.
+    a.show(&id, None);
+    a.sync().await;
+    while folder.carry(&mut random) {}
+    assert_eq!(look().await, Underway::default());
+
+    // Elsewhere there is nothing to tell.
+    let (other, _) = pair().await;
+    assert_eq!(underway(&other.lib, other.id, &other.remote).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn files_nobody_knows_are_cleared_after_a_while() {
+    let folder = Carried::new();
+    let a = Device::connect(library(), &folder, true).await;
+    a.sync().await;
+    let stray = a.vault.name("b", "0123456789abcdef-00000-00001");
+    folder.change(&stray, Some(b"left behind".to_vec()));
+    a.sync().await;
+    a.wait(24 * 20);
+    a.sync().await;
+    assert_eq!(on_remote(&a.vault, folder.files()).1, 1, "it may belong to something still underway");
+    a.wait(24 * 20);
+    a.sync().await;
+    assert_eq!(on_remote(&a.vault, folder.files()).1, 0);
+}
+
+#[tokio::test]
+async fn a_locked_device_knows_what_protected_notes_show() {
+    let (a, b) = pair().await;
+    let figure = |file: &FileInfo| {
+        json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Dear diary" }] },
+            { "type": "figure", "attrs": { "file": file.hash, "media": "image" } }
+        ]})
+    };
+    let (old, new) = (a.picture("old"), a.picture("new"));
+    let id = a.add_text(ROOT, "Diary", &["Dear diary"]);
+    let base = a.note(&id).unwrap().hash;
+    a.save(&id, figure(&old), base.as_deref(), None).unwrap();
+    a.set_password("a long password").unwrap();
+    a.protect(&id, true, false).unwrap();
+    a.sync().await;
+    b.sync().await;
+    assert!(b.note(&id).unwrap().locked);
+    assert!(b.has_all_files());
+
+    let base = a.note(&id).unwrap().hash;
+    a.save(&id, figure(&new), base.as_deref(), None).unwrap();
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(in_memory(&a).1, 1, "only the new picture is shown now");
+    b.sync().await;
+    a.sync().await;
+    assert_eq!(in_memory(&a).1, 1);
+    assert!(b.file(&new.hash).unwrap().unwrap().here);
+
+    // A device with an older version doesn't tell. Then nothing is deleted
+    // until the note is unlocked.
+    let other = b.add(ROOT, "Other");
+    b.show(&other, Some(&b.picture("other")));
+    b.sync().await;
+    b.lib.write(|w| w.put_file_uses(&id, &["?".to_owned()])).unwrap();
+    b.show(&other, None);
+    b.sync().await;
+    assert_eq!(in_memory(&b).1, 2);
+    b.unlock("a long password").unwrap();
+    b.sync().await;
+    assert_eq!(in_memory(&b).1, 1);
+    assert!(b.has_all_files());
+}
+
+#[tokio::test]
+async fn what_the_deleting_device_never_saw_lives_on() {
+    let (a, b) = pair().await;
+    let folder = a.add(ROOT, "Part one");
+    let [written, kept, restored] = ["Written", "Kept", "Restored"].map(|t| a.add_text(&folder, t, &["Known."]));
+    a.set_meta(&written, json!({"status": "draft"}).as_object().unwrap()).unwrap();
+    settle(&[&a, &b]).await;
+    for id in [&kept, &restored, &written] {
+        a.remove(id, &folder).unwrap();
+    }
+    settle(&[&a, &b]).await;
+
+    // One device writes and takes something out of the trash while the other
+    // deletes everything for good.
+    b.write(&written, &["Known.", "New words."]);
+    a.empty_trash().unwrap();
+    b.restore(&restored).unwrap();
+    a.sync().await;
+    let outcome = b.sync().await;
+    assert_eq!((outcome.rescued.len(), outcome.recovered.len()), (2, 0));
+    settle(&[&a, &b]).await;
+    let mut titles = a.titles(&folder);
+    titles.sort();
+    assert_eq!(titles, ["Restored", "Written"]);
+    let row = a.children(&folder).unwrap().into_iter().find(|r| r.title == "Written").unwrap();
+    assert_eq!(
+        (a.text(&row.id).as_str(), &a.note(&row.id).unwrap().meta["status"]),
+        ("Known.\nNew words.", &json!("draft"))
+    );
+    assert!(a.trash().unwrap().is_empty() && b.trash().unwrap().is_empty());
+    let c = Device::connect(library(), &a.remote, false).await;
+    c.sync().await;
+    assert_eq!(a.view(), c.view());
+}
+
+#[tokio::test]
+async fn words_in_a_locked_note_wait_for_the_password() {
+    let (a, b) = pair().await;
+    let id = a.add_text(ROOT, "Diary", &["Known."]);
+    a.set_password("a long password").unwrap();
+    a.protect(&id, true, false).unwrap();
+    a.sync().await;
+    b.sync().await;
+    b.unlock("a long password").unwrap();
+    b.write(&id, &["Known.", "New words."]);
+    b.lock().unwrap();
+    a.remove(&id, ROOT).unwrap();
+    a.purge(&id).unwrap();
+    a.sync().await;
+    let stopped = sync(&b.lib, b.id, &b.remote, &b.vault, ALL, &|_| {}).await;
+    assert!(matches!(&stopped, Err(Error::Invalid(why)) if why.contains("Unlock")), "{stopped:?}");
+    b.unlock("a long password").unwrap();
+    assert_eq!(b.sync().await.rescued.len(), 1);
+    a.sync().await;
+    let row = &a.children(ROOT).unwrap()[0];
+    assert!(row.protected);
+    assert_eq!(a.text(&row.id), "Known.\nNew words.");
+}
+
+#[tokio::test]
+async fn a_note_in_a_folder_deleted_for_good_keeps_a_place() {
+    let (a, b) = pair().await;
+    let folder = a.add(ROOT, "Folder");
+    settle(&[&a, &b]).await;
+    b.add_text(&folder, "New chapter", &["Not lost."]);
+    a.remove(&folder, ROOT).unwrap();
+    a.purge(&folder).unwrap();
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(b.titles(ROOT), ["New chapter"]);
+    settle(&[&a, &b]).await;
+    assert_eq!(a.titles(ROOT), ["New chapter"]);
+}
+
+/// More of them on demand: SEEDS=1-50 cargo test clearing_never
+fn seeds() -> std::ops::RangeInclusive<u64> {
+    let seeds = std::env::var("SEEDS").unwrap_or("1-2".into());
+    let (first, last) = seeds.split_once('-').expect("SEEDS=first-last");
+    first.parse().unwrap()..=last.parse().unwrap()
+}
+
+#[tokio::test]
+async fn clearing_never_loses_anything_that_is_carried_in_any_order() {
+    for seed in seeds() {
+        let folder = Carried::new();
+        mix(seed, || folder.another(), |dice| folder.carry(dice), || folder.files()).await;
+    }
+}
+
+#[tokio::test]
+async fn clearing_never_loses_anything_where_deletions_are_not_listed() {
+    for seed in seeds() {
+        let remote = MemoryRemote::new();
+        mix(seed, || remote.clone(), |_| false, || remote.names().into_iter().zip(remote.bodies()).collect()).await;
+    }
+}
+
+/// Devices write, delete for good and clear. In the end all of them must agree,
+/// and a new device must find everything on the remote.
+async fn mix<R: Remote + Clone>(
+    seed: u64,
+    another: impl Fn() -> R,
+    carry: impl Fn(&mut dyn FnMut(usize) -> usize) -> bool,
+    files: impl Fn() -> Vec<(String, Vec<u8>)>,
+) {
+    let mut random = dice(seed);
+    let mut devices = vec![Device::connect(library(), &another(), true).await];
+    devices[0].sync().await;
+    while carry(&mut random) {}
+    for _ in 0..2 {
+        devices.push(Device::connect(library(), &another(), false).await);
+    }
+    for step in 0..260 {
+        let device = &devices[random(3)];
+        let notes: Vec<String> = {
+            let mut out = Vec::new();
+            let mut stack = vec![ROOT.to_owned()];
+            while let Some(parent) = stack.pop() {
+                for row in device.children(&parent).unwrap() {
+                    // Its text may still be underway.
+                    if device.note(&row.id).unwrap().content.is_some() {
+                        out.push(row.id.clone());
+                    }
+                    stack.push(row.id);
+                }
+            }
+            out
+        };
+        let pick = |random: &mut dyn FnMut(usize) -> usize| notes.get(random(notes.len().max(1))).cloned();
+        match random(14) {
+            0 | 1 => {
+                let parent = pick(&mut random).unwrap_or(ROOT.to_owned());
+                let parent = if random(2) == 0 { parent } else { ROOT.to_owned() };
+                device.add_text(&parent, &format!("n{step}"), &[&format!("line {seed}.{step}. ").repeat(12)]);
+            }
+            2 | 3 => {
+                if let Some(id) = pick(&mut random) {
+                    let text = device.text(&id);
+                    let line = format!("line {seed}.{step}.");
+                    let mut lines: Vec<&str> = text.lines().collect();
+                    lines.insert(random(lines.len() + 1), &line);
+                    device.write(&id, &lines);
+                }
+            }
+            4 => {
+                if let Some(id) = pick(&mut random) {
+                    // Few names, so that devices come to add the same picture.
+                    let picture = device.picture(&format!("picture {}", random(9)));
+                    device.show(&id, Some(&picture));
+                }
+            }
+            5 => {
+                if let Some(id) = pick(&mut random) {
+                    device.show(&id, None);
+                    device.keep(&id, &format!("kept {step}")).unwrap();
+                }
+            }
+            6 => {
+                if let Some(id) = pick(&mut random) {
+                    let parent = device.note(&id).unwrap().places[0].last().map_or(ROOT.to_owned(), |c| c.id.clone());
+                    if device.remove(&id, &parent).unwrap().trashed && random(2) == 0 {
+                        device.purge(&id).unwrap();
+                    }
+                }
+            }
+            7 => device.wait([1, 3, 30][random(3)]),
+            8..=10 => {
+                for _ in 0..random(30) {
+                    carry(&mut random);
+                }
+            }
+            _ => {
+                device.sync().await;
+            }
+        }
+    }
+    for _ in 0..12 {
+        for device in &devices {
+            device.sync().await;
+            device.wait(13);
+        }
+        while carry(&mut random) {}
+    }
+    let view = devices[0].view();
+    for device in &devices {
+        assert_same(&view, &device.view(), &format!("seed {seed}: the devices differ"));
+        assert!(device.has_all_files(), "seed {seed}: a file is missing");
+    }
+    // From the remote alone.
+    let new = Device::connect(library(), &another(), false).await;
+    new.sync().await;
+    assert_same(&view, &new.view(), &format!("seed {seed}: something is missing on the remote"));
+    assert!(new.has_all_files(), "seed {seed}: a file is missing on the remote");
+
+    // And nothing else lies there: each thing once, no file that isn't shown.
+    let count = |sql: &str| devices[0].read().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    let shown = count("SELECT COUNT(*) FROM files f WHERE EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = f.hash)");
+    let (words, files) = on_remote(&new.vault, files());
+    assert_eq!(files as i64, shown, "seed {seed}");
+    let purged = "SELECT COUNT(*) FROM notes WHERE purged = 1 AND (title <> '' OR meta <> '{}')";
+    assert_eq!(count(purged), 0);
+    let live = count("SELECT COALESCE(SUM(bytes_live), 0) FROM objects WHERE done = 1");
+    let all = count("SELECT COALESCE(SUM(bytes), 0) FROM objects WHERE done = 1");
+    assert!(all < live * 2 + 8000, "seed {seed}: {all} bytes in packs, {live} of use, {} of text", words.len());
+}

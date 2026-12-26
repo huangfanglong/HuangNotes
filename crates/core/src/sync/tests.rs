@@ -8,25 +8,27 @@ use super::*;
 use crate::library::testing::*;
 use crate::{Place, ProtectStatus, ROOT, SearchOptions};
 
+mod clear;
+
 const PASSPHRASE: &str = "correct horse battery";
 const ALL: SyncOptions = SyncOptions { fetch_up_to: u64::MAX };
 
-struct Device {
+struct Device<R = MemoryRemote> {
     lib: TestLibrary,
-    remote: MemoryRemote,
+    remote: R,
     id: i64,
     vault: Vault,
 }
 
-impl std::ops::Deref for Device {
+impl<R> std::ops::Deref for Device<R> {
     type Target = TestLibrary;
     fn deref(&self) -> &TestLibrary {
         &self.lib
     }
 }
 
-impl Device {
-    async fn connect(lib: TestLibrary, remote: &MemoryRemote, new: bool) -> Self {
+impl<R: Remote + Clone> Device<R> {
+    async fn connect(lib: TestLibrary, remote: &R, new: bool) -> Self {
         let (id, vault) = attach(&lib, remote, "memory", &json!({}), PASSPHRASE, new).await.unwrap();
         Self { lib, remote: remote.clone(), id, vault }
     }
@@ -75,7 +77,7 @@ async fn pair() -> (Device, Device) {
     (a, b)
 }
 
-async fn settle(devices: &[&Device]) {
+async fn settle<R: Remote + Clone>(devices: &[&Device<R>]) {
     for _ in 0..4 {
         for device in devices {
             device.sync().await;
@@ -304,7 +306,7 @@ async fn small_packs_are_rolled_up() {
     let b = Device::connect(library(), &remote, false).await;
     b.sync().await;
     let id = a.add_text(ROOT, "One", &["0"]);
-    for i in 0..PILE + 5 {
+    for i in 0..super::clear::PILE + 5 {
         a.write(&id, &[&format!("{i}")]);
         a.sync().await;
         if i == 10 {
@@ -317,7 +319,7 @@ async fn small_packs_are_rolled_up() {
     assert!(packs < 10, "{packs} packs are left");
     b.add(ROOT, "Written offline");
     settle(&[&a, &b]).await;
-    assert_eq!(b.text(&id), format!("{}", PILE + 4));
+    assert_eq!(b.text(&id), format!("{}", super::clear::PILE + 4));
 
     let c = Device::connect(library(), &remote, false).await;
     c.sync().await;
@@ -439,18 +441,23 @@ async fn a_changed_passphrase_opens_the_same_library() {
     attach(&c, &a.remote, "memory", &json!({}), "a new passphrase", false).await.unwrap();
 }
 
+/// Numbers below `n` that look random but are the same in every run.
+fn dice(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    move |n| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    }
+}
+
 /// Devices do random things, offline for random stretches. In the end all of
 /// them must show the same library, and no sentence may be lost.
 #[tokio::test]
 async fn any_mix_of_edits_converges() {
     for seed in 1..=6u64 {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let mut random = move |n: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % n as u64) as usize
-        };
+        let mut random = dice(seed);
         let remote = MemoryRemote::new();
         let mut devices = vec![Device::connect(library(), &remote, true).await];
         devices[0].sync().await;

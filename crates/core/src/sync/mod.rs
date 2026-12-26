@@ -3,13 +3,14 @@
 //! Each device writes packs: encrypted batches of the present state of things
 //! it changed. It reads the packs of all others and merges them. Nothing on
 //! the remote is ever changed, and no device has to be online for another.
-//! When small packs pile up, a device rolls them into one and deletes them.
+//! What is out of date there is cleared away by `clear`.
 
+mod clear;
 mod records;
 mod tree;
 mod vault;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write as _;
 
 use futures::{StreamExt, TryStreamExt, stream};
@@ -22,7 +23,7 @@ use crate::error::{Error, Result};
 use crate::files::FileInfo;
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library};
-use records::{Applied, Record};
+use records::{Applied, Record, Worth};
 pub use vault::{Header, Vault, attach, change_passphrase, libraries};
 
 /// A place the library syncs with.
@@ -36,6 +37,8 @@ pub struct RemoteInfo {
     pub paused: bool,
     /// Changes that still have to go there.
     pub waiting: u32,
+    /// Bytes that the library takes up there.
+    pub stored: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,30 +76,37 @@ pub struct Outcome {
     pub conflicts: Vec<String>,
     /// Notes that lost their place in the tree and now stand at the top.
     pub recovered: Vec<String>,
+    /// New notes with what was written into notes that another device deleted
+    /// for good without knowing of it.
+    pub rescued: Vec<String>,
+}
+
+/// What this device has put into a folder that another program hasn't uploaded
+/// yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Underway {
+    pub files: u32,
+    pub bytes: u64,
+    /// Since when the oldest of them has been waiting.
+    pub since: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Pack {
     format: u32,
     device: String,
+    /// When it was written. Later than every pack its device had read.
     at: i64,
     records: Vec<Record>,
-}
-
-/// Says that `packs` hold everything that was in `replaces`.
-#[derive(Serialize, Deserialize)]
-struct Manifest {
-    packs: Vec<String>,
-    replaces: Vec<String>,
 }
 
 const FORMAT: u32 = 1;
 const PACK_BYTES: usize = 3 << 20;
 const PACK_RECORDS: usize = 4000;
-const SMALL: u64 = 512 << 10;
-/// Small packs that may pile up before they are rolled into one.
-const PILE: usize = 64;
 const PART: usize = 16 << 20;
+/// A remote that only tells what is new is asked for everything this often.
+const LIST_ALL: i64 = 7 * 86_400_000;
 
 const DONE: i64 = 1;
 const GONE: i64 = 2;
@@ -128,11 +138,14 @@ pub async fn sync(
 ) -> Result<Outcome> {
     let session = Session { lib: lib.clone(), id, remote, vault: vault.clone(), report };
     let mut out = Outcome::default();
+    let files = lib.clone();
+    blocking(move || files.mark_unused_files()).await?;
     session.receive(&mut out).await?;
+    session.heal().await?;
     session.send(&mut out).await?;
     session.send_files(&mut out).await?;
     session.fetch_files(options, &mut out).await?;
-    session.tidy().await?;
+    session.clear().await?;
     let lib = lib.clone();
     blocking(move || {
         lib.maintain(|db| {
@@ -142,6 +155,50 @@ pub async fn sync(
     })
     .await?;
     Ok(out)
+}
+
+/// Looks how far the program that carries the files has come. `None` where nobody
+/// does that, or it can't be told.
+pub async fn underway(lib: &Library, id: i64, remote: &dyn Remote) -> Result<Option<Underway>> {
+    if remote.limits().settle == 0 {
+        return Ok(None);
+    }
+    let reader = lib.clone();
+    let waiting: Vec<RemoteObject> = blocking(move || {
+        let db = reader.read()?;
+        // After the first upload of a large library a part of them will do.
+        let mut query = db.prepare_cached(
+            "SELECT o.name, o.locator, o.size FROM underway u JOIN objects o ON o.remote = u.remote AND o.name = u.name
+             WHERE u.remote = ? AND o.done <> 2 ORDER BY u.at LIMIT 2000",
+        )?;
+        Ok(query.query_map([id], object)?.collect::<Result<_, _>>()?)
+    })
+    .await?;
+    let uploaded = remote.carried(&waiting).await;
+    let lib = lib.clone();
+    blocking(move || {
+        lib.maintain(|db| {
+            let Some(uploaded) = uploaded else {
+                db.execute("DELETE FROM underway WHERE remote = ?", [id])?;
+                return Ok(None);
+            };
+            let mut arrived = db.prepare_cached("DELETE FROM underway WHERE remote = ? AND name = ?")?;
+            for (object, _) in waiting.iter().zip(uploaded).filter(|(_, uploaded)| *uploaded) {
+                arrived.execute(params![id, object.name])?;
+            }
+            db.execute(
+                "DELETE FROM underway WHERE remote = ?1
+                   AND name NOT IN (SELECT name FROM objects WHERE remote = ?1 AND done <> 2)",
+                [id],
+            )?;
+            Ok(Some(db.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0), MIN(at) FROM underway WHERE remote = ?",
+                [id],
+                |r| Ok(Underway { files: r.get(0)?, bytes: r.get::<_, i64>(1)? as u64, since: r.get(2)? }),
+            )?))
+        })
+    })
+    .await
 }
 
 /// Fetches one file now. `false` if the remote doesn't have it (yet).
@@ -156,7 +213,11 @@ impl Session<'_> {
     async fn discover(&self) -> Result<()> {
         let (lib, id) = (self.lib.clone(), self.id);
         let cursor: Option<String> = blocking(move || {
-            Ok(lib.read()?.query_row("SELECT cursor FROM remotes WHERE id = ?", [id], |r| r.get(0))?)
+            Ok(lib.read()?.query_row(
+                "SELECT CASE WHEN listed_at > ? THEN cursor END FROM remotes WHERE id = ?",
+                params![now_ms() - LIST_ALL, id],
+                |r| r.get(0),
+            )?)
         })
         .await?;
         let listing = self.remote.list(cursor.as_deref()).await?;
@@ -165,27 +226,57 @@ impl Session<'_> {
         let full = cursor.as_deref().map(start_of) != listing.cursor.as_deref().map(start_of) || cursor.is_none();
         let (lib, vault) = (self.lib.clone(), self.vault.clone());
         blocking(move || {
-            lib.write(|w| {
-                let known: bool =
-                    w.tx.query_row("SELECT EXISTS(SELECT 1 FROM objects WHERE remote = ? AND done = 1)", [id], |r| {
-                        r.get(0)
-                    })?;
+            let (mut fresh, mut gone) = (Vec::new(), Vec::new());
+            {
+                let db = lib.read()?;
+                let mut listed = HashSet::new();
                 let mut has_key = false;
-                let mut add = w.tx.prepare(
-                    "INSERT INTO objects VALUES (?, ?, ?, ?, ?)
-                     ON CONFLICT DO UPDATE SET locator = excluded.locator, done = CASE WHEN done = 2 THEN 0 ELSE done END",
-                )?;
+                let mut find = db.prepare("SELECT done, locator FROM objects WHERE remote = ? AND name = ?")?;
                 for object in &listing.objects {
                     let Some((kind, _)) = vault.split(&object.name) else { continue };
                     has_key |= kind == "key";
-                    let todo = matches!(kind, "p" | "m" | "s");
-                    add.execute(params![id, object.name, object.locator, object.size as i64, i64::from(!todo)])?;
+                    let known: Option<(i64, String)> = find
+                        .query_row(params![id, object.name], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .optional()?;
+                    if known.is_none_or(|(done, locator)| done == GONE || locator != object.locator) {
+                        fresh.push((object, matches!(kind, "p" | "s")));
+                    }
+                    listed.insert(object.name.as_str());
                 }
-                drop(add);
-                if full && known && !has_key {
-                    return Err(Error::invalid(
-                        "The library is no longer in this place. Disconnect it and connect again to store it there anew.",
-                    ));
+                if full {
+                    let known: Vec<(String, i64)> = db
+                        .prepare("SELECT name, done FROM objects WHERE remote = ? AND done <> 2")?
+                        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<Result<_, _>>()?;
+                    if !has_key && known.iter().any(|(_, done)| *done == DONE) {
+                        return Err(Error::invalid(
+                            "The library is no longer in this place. Disconnect it and connect again to store it there anew.",
+                        ));
+                    }
+                    gone.extend(known.into_iter().map(|(name, _)| name).filter(|name| !listed.contains(name.as_str())));
+                }
+            }
+            if fresh.is_empty() && gone.is_empty() && !full && cursor == listing.cursor {
+                return Ok(());
+            }
+            lib.write(|w| {
+                for (object, todo) in fresh {
+                    let read: bool = w
+                        .tx
+                        .prepare_cached("SELECT EXISTS(SELECT 1 FROM objects WHERE remote = ? AND name = ? AND done = 1)")?
+                        .query_row(params![id, object.name], |r| r.get(0))?;
+                    if read {
+                        w.tx.execute(
+                            "UPDATE objects SET locator = ? WHERE remote = ? AND name = ?",
+                            params![object.locator, id, object.name],
+                        )?;
+                    } else {
+                        w.note_object(id, object, i64::from(!todo), 0)?;
+                    }
+                }
+                w.miss(id, &vault, &gone)?;
+                if full {
+                    w.tx.execute("UPDATE remotes SET listed_at = ? WHERE id = ?", params![now_ms(), id])?;
                 }
                 w.tx.execute("UPDATE remotes SET cursor = ? WHERE id = ?", params![listing.cursor, id])?;
                 Ok(())
@@ -194,15 +285,16 @@ impl Session<'_> {
         .await
     }
 
-    async fn todo(&self, kind: &'static str) -> Result<Vec<RemoteObject>> {
-        let (lib, id, prefix) = (self.lib.clone(), self.id, self.vault.name(kind, ""));
+    /// Packs that haven't been read, those written anew by the first format too.
+    async fn todo(&self) -> Result<Vec<RemoteObject>> {
+        let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
         blocking(move || {
             let db = lib.read()?;
             let mut query = db.prepare_cached(
-                "SELECT name, locator, size FROM objects WHERE remote = ? AND done = 0 AND name GLOB ? ORDER BY name",
+                "SELECT name, locator, size FROM objects WHERE remote = ? AND done = 0 ORDER BY name",
             )?;
-            let rows = query.query_map(params![id, format!("{prefix}*")], object)?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            let rows: Vec<RemoteObject> = query.query_map([id], object)?.collect::<Result<_, _>>()?;
+            Ok(rows.into_iter().filter(|o| matches!(vault.split(&o.name), Some(("p" | "s", _)))).collect())
         })
         .await
     }
@@ -211,7 +303,10 @@ impl Session<'_> {
         let (lib, id) = (self.lib.clone(), self.id);
         blocking(move || {
             lib.maintain(|db| {
-                db.execute("UPDATE objects SET done = ? WHERE remote = ? AND name = ?", params![state, id, name])?;
+                db.execute(
+                    "UPDATE objects SET done = ?, at = ? WHERE remote = ? AND name = ?",
+                    params![state, now_ms(), id, name],
+                )?;
                 Ok(())
             })
         })
@@ -221,11 +316,10 @@ impl Session<'_> {
     async fn receive(&self, out: &mut Outcome) -> Result<()> {
         let mut check = BTreeSet::new();
         // A pack may vanish between listing and reading because another device
-        // rolled it up. The next listing then shows what took its place.
+        // wrote it anew. The next listing then shows what took its place.
         for _ in 0..3 {
             self.discover().await?;
-            let mut packs = self.follow_manifests().await?;
-            packs.extend(self.todo("p").await?);
+            let packs = self.todo().await?;
             let total = packs.len() as u32;
             let mut missing = false;
             let mut bodies = stream::iter(packs)
@@ -245,6 +339,7 @@ impl Session<'_> {
                         let applied = self.apply(object, body, out).await?;
                         check.extend(applied.check);
                         out.conflicts.extend(applied.conflicts);
+                        out.rescued.extend(applied.rescued);
                     }
                     None => {
                         missing = true;
@@ -261,54 +356,11 @@ impl Session<'_> {
         if !check.is_empty() {
             let lib = self.lib.clone();
             out.recovered = blocking(move || lib.write(|w| w.settle_tree(&check))).await?;
+            out.recovered.retain(|id| !out.rescued.contains(id));
         }
         out.conflicts.sort();
         out.conflicts.dedup();
         Ok(())
-    }
-
-    /// Reads manifests and returns the rolled packs that hold something new.
-    async fn follow_manifests(&self) -> Result<Vec<RemoteObject>> {
-        let mut out = Vec::new();
-        for object in self.todo("m").await? {
-            let body = match self.remote.get(&object).await {
-                Ok(body) => body,
-                Err(RemoteError::Missing(_)) => {
-                    self.finish(object.name, GONE).await?;
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
-            let manifest: Manifest = serde_json::from_slice(&self.vault.open(&object.name, &body)?)?;
-            let (lib, id) = (self.lib.clone(), self.id);
-            let packs = blocking(move || {
-                lib.write(|w| {
-                    let mut applied =
-                        w.tx.prepare("SELECT 1 FROM objects WHERE remote = ? AND name = ? AND done = 1")?;
-                    let mut all = true;
-                    for name in &manifest.replaces {
-                        all &= applied.exists(params![id, name])?;
-                    }
-                    let mut settle =
-                        w.tx.prepare("UPDATE objects SET done = 1 WHERE remote = ? AND name = ? AND done <> 1")?;
-                    for name in manifest.replaces.iter().chain(all.then_some(&manifest.packs).into_iter().flatten()) {
-                        settle.execute(params![id, name])?;
-                    }
-                    settle.execute(params![id, object.name])?;
-                    let mut find = w.tx.prepare(
-                        "SELECT name, locator, size FROM objects WHERE remote = ? AND name = ? AND done = 0",
-                    )?;
-                    let mut packs = Vec::new();
-                    for name in &manifest.packs {
-                        packs.extend(find.query_row(params![id, name], self::object).optional()?);
-                    }
-                    Ok(packs)
-                })
-            })
-            .await?;
-            out.extend(packs);
-        }
-        Ok(out)
     }
 
     async fn apply(&self, object: RemoteObject, body: Vec<u8>, out: &mut Outcome) -> Result<Applied> {
@@ -323,15 +375,22 @@ impl Session<'_> {
             }
             lib.write_from(Some(id), |w| {
                 let mut applied = Applied::default();
-                let mut items = w.tx.prepare("INSERT OR IGNORE INTO pack_items VALUES (?, ?, ?, ?)")?;
+                let from: i64 = w.tx.query_row(
+                    "UPDATE objects SET done = 1, at = ?, written = ?, due = NULL, spent = NULL
+                     WHERE remote = ? AND name = ? RETURNING id",
+                    params![now_ms(), pack.at, id, object.name],
+                    |r| r.get(0),
+                )?;
+                w.tx.execute("DELETE FROM pack_items WHERE pack = ?", [from])?;
+                if pack.at > last_written(&w.tx)? {
+                    set_kv(&w.tx, WRITTEN, &pack.at.to_string())?;
+                }
                 for record in &pack.records {
-                    if let Some((entity, key)) = w.apply(record, &mut applied)?
-                        && object.size < SMALL
-                    {
-                        items.execute(params![id, object.name, entity.name(), key])?;
+                    if let Some((entity, key, worth)) = w.apply(record, &mut applied)? {
+                        w.hold(id, from, entity, &key, record.1.len(), worth)?;
                     }
                 }
-                w.tx.execute("UPDATE objects SET done = 1 WHERE remote = ? AND name = ?", params![id, object.name])?;
+                w.check_text(from, now_ms() + records::LATER)?;
                 Ok((applied, pack.records.len() as u32))
             })
         })
@@ -361,15 +420,9 @@ impl Session<'_> {
         loop {
             let (lib, vault) = (self.lib.clone(), self.vault.clone());
             let Some(batch) = blocking(move || collect(&lib, id, &vault)).await? else { return Ok(()) };
-            if let Some((name, body)) = batch.pack {
-                let object = self.remote.put(&name, body).await?;
-                let (lib, items) = (self.lib.clone(), batch.items.clone());
-                blocking(move || {
-                    note_pack(&lib, id, &object, &items)?;
-                    lib.note_push()
-                })
-                .await?;
-                out.sent += batch.items.len() as u32;
+            if let Some(pack) = batch.pack {
+                out.sent += pack.items.len() as u32;
+                self.store(pack).await?;
             }
             done += batch.items.len() as u32;
             let lib = self.lib.clone();
@@ -377,8 +430,12 @@ impl Session<'_> {
                 lib.write(|w| {
                     let mut clear =
                         w.tx.prepare("DELETE FROM dirty WHERE remote = ? AND entity = ? AND key = ? AND turn = ?")?;
-                    for (entity, key, turn) in &batch.items {
-                        clear.execute(params![id, entity.name(), key, turn])?;
+                    for item in &batch.items {
+                        clear.execute(params![id, item.entity.name(), item.key, item.turn])?;
+                        if item.size.is_none() {
+                            // It no longer exists, so nobody needs what was sent of it.
+                            w.retire(id, item.entity, &item.key, 0)?;
+                        }
                     }
                     Ok(())
                 })
@@ -386,6 +443,21 @@ impl Session<'_> {
             .await?;
             (self.report)(Progress { step: Step::Sending, done, total: total.max(done) });
         }
+    }
+
+    /// Stores a pack and remembers what is in it.
+    async fn store(&self, pack: Packed) -> Result<()> {
+        let object = self.remote.put(&pack.name, pack.body).await?;
+        let (lib, id, carried) = (self.lib.clone(), self.id, self.is_carried());
+        blocking(move || {
+            note_stored(&lib, id, &object, pack.written, &pack.items, carried)?;
+            lib.note_push()
+        })
+        .await
+    }
+
+    fn is_carried(&self) -> bool {
+        self.remote.limits().settle > 0
     }
 
     fn part_size(&self) -> usize {
@@ -421,7 +493,7 @@ impl Session<'_> {
         let len = tokio::fs::metadata(&path).await?.len();
         let size = self.part_size() as u64;
         let count = len.div_ceil(size).max(1);
-        let base = self.vault.name(if file.sealed { "x" } else { "b" }, &self.vault.file_name(&file.hash, file.sealed));
+        let base = clear::base(&self.vault, &file.hash, file.sealed);
         for part in 0..count {
             let name = format!("{base}-{part:05}-{count:05}");
             let (lib, id, known) = (self.lib.clone(), self.id, name.clone());
@@ -429,7 +501,7 @@ impl Session<'_> {
             let there = blocking(move || {
                 Ok(lib
                     .read()?
-                    .prepare_cached("SELECT 1 FROM objects WHERE remote = ? AND name = ?")?
+                    .prepare_cached("SELECT 1 FROM objects WHERE remote = ? AND name = ? AND done <> 2")?
                     .exists(params![id, known])?)
             })
             .await?;
@@ -447,8 +519,8 @@ impl Session<'_> {
             })
             .await?;
             let object = self.remote.put(&name, body).await?;
-            let (lib, id) = (self.lib.clone(), self.id);
-            blocking(move || note_pack(&lib, id, &object, &[])).await?;
+            let (lib, id, carried) = (self.lib.clone(), self.id, self.is_carried());
+            blocking(move || note_stored(&lib, id, &object, 0, &[], carried)).await?;
         }
         let (lib, id, hash) = (self.lib.clone(), self.id, file.hash.clone());
         blocking(move || {
@@ -485,14 +557,15 @@ impl Session<'_> {
     /// Puts a file together from its parts. `false` while parts are missing.
     async fn fetch(&self, hash: &str) -> Result<bool> {
         for sealed in [false, true] {
-            let base = self.vault.name(if sealed { "x" } else { "b" }, &self.vault.file_name(hash, sealed));
-            let (lib, id, pattern) = (self.lib.clone(), self.id, format!("{base}-*"));
+            let (first, last) = clear::parts(&clear::base(&self.vault, hash, sealed));
+            let (lib, id) = (self.lib.clone(), self.id);
             let parts: Vec<RemoteObject> = blocking(move || {
                 let db = lib.read()?;
                 let mut query = db.prepare_cached(
-                    "SELECT name, locator, size FROM objects WHERE remote = ? AND name GLOB ? ORDER BY name",
+                    "SELECT name, locator, size FROM objects
+                     WHERE remote = ? AND name > ? AND name < ? AND done <> 2 ORDER BY name",
                 )?;
-                Ok(query.query_map(params![id, pattern], object)?.collect::<Result<_, _>>()?)
+                Ok(query.query_map(params![id, first, last], object)?.collect::<Result<_, _>>()?)
             })
             .await?;
             let Some(count) = parts.first().and_then(|p| p.name.rsplit('-').next()?.parse::<usize>().ok()) else {
@@ -523,7 +596,10 @@ impl Session<'_> {
         for (i, part) in parts.iter().enumerate() {
             let body = match self.remote.get(part).await {
                 Ok(body) => body,
-                Err(RemoteError::Missing(_)) => return Ok(false),
+                Err(RemoteError::Missing(_)) => {
+                    self.finish(part.name.clone(), GONE).await?;
+                    return Ok(false);
+                }
                 Err(e) => return Err(e.into()),
             };
             let (vault, name, path) = (self.vault.clone(), part.name.clone(), partial.to_owned());
@@ -543,39 +619,6 @@ impl Session<'_> {
         blocking(move || lib.receive_file(&hash, &path, sealed)).await?;
         Ok(true)
     }
-
-    /// Rolls a pile of small packs into one, then deletes them.
-    async fn tidy(&self) -> Result<()> {
-        let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
-        let rolled = blocking(move || roll_up(&lib, id, &vault)).await?;
-        let Some(rolled) = rolled else { return Ok(()) };
-        let mut packs = Vec::new();
-        for (name, body, items) in rolled.packs {
-            let object = self.remote.put(&name, body).await?;
-            let lib = self.lib.clone();
-            blocking(move || note_pack(&lib, id, &object, &items)).await?;
-            packs.push(name);
-        }
-        let name = self.vault.name("m", &format!("{:012x}{}", now_ms(), random_name(4)));
-        let manifest = Manifest { packs, replaces: rolled.replaces.iter().map(|o| o.name.clone()).collect() };
-        let object = self.remote.put(&name, self.vault.seal(&name, &serde_json::to_vec(&manifest)?)).await?;
-        let lib = self.lib.clone();
-        blocking(move || note_pack(&lib, id, &object, &[])).await?;
-        // Only now that the new packs and their manifest are stored.
-        self.remote.delete(&rolled.replaces).await?;
-        let lib = self.lib.clone();
-        blocking(move || {
-            lib.write(|w| {
-                for object in &rolled.replaces {
-                    // The rows stay, so that a late listing doesn't bring the
-                    // packs back as something new.
-                    w.tx.execute("DELETE FROM pack_items WHERE remote = ? AND pack = ?", params![id, object.name])?;
-                }
-                Ok(())
-            })
-        })
-        .await
-    }
 }
 
 /// A cursor without the number at its end.
@@ -587,23 +630,46 @@ fn object(r: &rusqlite::Row) -> rusqlite::Result<RemoteObject> {
     Ok(RemoteObject { name: r.get(0)?, locator: r.get(1)?, size: r.get::<_, i64>(2)? as u64 })
 }
 
-type Item = (Entity, String, i64);
+#[derive(Clone)]
+struct Item {
+    entity: Entity,
+    key: String,
+    /// The entry in `dirty` that it answers.
+    turn: i64,
+    /// `None` if it no longer exists.
+    size: Option<usize>,
+}
 
-/// Remembers an object this device stored.
-fn note_pack(lib: &Library, id: i64, object: &RemoteObject, items: &[Item]) -> Result<()> {
+/// Remembers an object this device stored, and that it still has to go further
+/// where another program carries the files.
+fn note_stored(
+    lib: &Library,
+    id: i64,
+    object: &RemoteObject,
+    written: i64,
+    items: &[Item],
+    carried: bool,
+) -> Result<()> {
     lib.write(|w| {
-        w.tx.execute(
-            "INSERT OR REPLACE INTO objects VALUES (?, ?, ?, ?, ?)",
-            params![id, object.name, object.locator, object.size as i64, DONE],
-        )?;
-        if object.size < SMALL {
-            let mut add = w.tx.prepare("INSERT OR IGNORE INTO pack_items VALUES (?, ?, ?, ?)")?;
-            for (entity, key, _) in items {
-                add.execute(params![id, object.name, entity.name(), key])?;
-            }
+        let pack = w.note_object(id, object, DONE, written)?;
+        if carried {
+            w.tx.execute(
+                "INSERT OR REPLACE INTO underway VALUES (?, ?, ?, ?)",
+                params![id, object.name, object.size as i64, now_ms()],
+            )?;
         }
-        Ok(())
+        for item in items {
+            w.hold(id, pack, item.entity, &item.key, item.size.unwrap_or(0), Worth::New)?;
+        }
+        w.check_text(pack, now_ms())
     })
+}
+
+/// When the latest pack was written that this device has seen.
+const WRITTEN: &str = "pack_written";
+
+fn last_written(db: &rusqlite::Connection) -> Result<i64> {
+    Ok(get_kv(db, WRITTEN)?.and_then(|t| t.parse().ok()).unwrap_or(0))
 }
 
 fn read_pack(vault: &Vault, name: &str, body: &[u8]) -> Result<Pack> {
@@ -614,15 +680,35 @@ fn read_pack(vault: &Vault, name: &str, body: &[u8]) -> Result<Pack> {
     rmp_serde::from_slice(&bytes).map_err(|e| Error::Damaged(e.to_string()))
 }
 
-fn write_pack(lib: &Library, vault: &Vault, name: &str, records: Vec<Record>) -> Result<Vec<u8>> {
-    let pack = Pack { format: FORMAT, device: lib.device().to_owned(), at: now_ms(), records };
+/// A pack that is ready to be stored.
+struct Packed {
+    name: String,
+    body: Vec<u8>,
+    written: i64,
+    items: Vec<Item>,
+}
+
+fn make_pack(lib: &Library, vault: &Vault, records: Vec<Record>, items: Vec<Item>) -> Result<Packed> {
+    // The number is used up before the pack leaves, so that a crash in between
+    // can't lead to two different packs with one name. The time comes after that
+    // of every known pack, so that all devices agree on which of two is later.
+    let (number, written) = lib.maintain(|db| {
+        let number = get_kv(db, "pack_number")?.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) + 1;
+        let written = now_ms().max(last_written(db)? + 1);
+        set_kv(db, "pack_number", &number.to_string())?;
+        set_kv(db, WRITTEN, &written.to_string())?;
+        Ok((number, written))
+    })?;
+    let name = vault.name("p", &format!("{}-{number:08x}", lib.device()));
+    let pack = Pack { format: FORMAT, device: lib.device().to_owned(), at: written, records };
     let bytes = rmp_serde::to_vec(&pack).map_err(|e| Error::Damaged(e.to_string()))?;
-    Ok(vault.seal(name, &zstd::bulk::compress(&bytes, 3)?))
+    let body = vault.seal(&name, &zstd::bulk::compress(&bytes, 3)?);
+    Ok(Packed { name, body, written, items })
 }
 
 struct Batch {
-    /// Name and body. `None` when nothing in the batch exists any more.
-    pack: Option<(String, Vec<u8>)>,
+    /// `None` when nothing in the batch exists any more.
+    pack: Option<Packed>,
     items: Vec<Item>,
 }
 
@@ -640,11 +726,11 @@ fn collect(lib: &Library, id: i64, vault: &Vault) -> Result<Option<Batch>> {
                 .query_map(params![id, entity.name(), room as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             for (key, turn) in rows {
-                if let Some(record) = records::load(&db, entity, &key)? {
-                    size += record.1.len();
-                    records.push(record);
-                }
-                items.push((entity, key, turn));
+                let record = records::load(&db, entity, &key)?;
+                let bytes = record.as_ref().map(|r| r.1.len());
+                size += bytes.unwrap_or(0);
+                records.extend(record);
+                items.push(Item { entity, key, turn, size: bytes });
                 if size >= PACK_BYTES || items.len() >= PACK_RECORDS {
                     break 'full;
                 }
@@ -657,82 +743,17 @@ fn collect(lib: &Library, id: i64, vault: &Vault) -> Result<Option<Batch>> {
     if records.is_empty() {
         return Ok(Some(Batch { pack: None, items }));
     }
-    // The number is used up before the pack leaves, so that a crash in between
-    // can't lead to two different packs with one name.
-    let number = lib.maintain(|db| {
-        let next = get_kv(db, "pack_number")?.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) + 1;
-        set_kv(db, "pack_number", &next.to_string())?;
-        Ok(next)
-    })?;
-    let name = vault.name("p", &format!("{}-{number:08x}", lib.device()));
-    let body = write_pack(lib, vault, &name, records)?;
-    Ok(Some(Batch { pack: Some((name, body)), items }))
-}
-
-struct Rolled {
-    packs: Vec<(String, Vec<u8>, Vec<Item>)>,
-    replaces: Vec<RemoteObject>,
-}
-
-fn roll_up(lib: &Library, id: i64, vault: &Vault) -> Result<Option<Rolled>> {
-    let db = lib.read()?;
-    let pattern = |kind: &str| format!("{}*", vault.name(kind, ""));
-    let waiting: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM dirty WHERE remote = ?)", [id], |r| r.get(0))?;
-    let small: Vec<RemoteObject> = db
-        .prepare(
-            "SELECT name, locator, size FROM objects o WHERE remote = ?1 AND done = 1 AND size < ?2
-               AND (name GLOB ?3 OR name GLOB ?4)
-               AND EXISTS(SELECT 1 FROM pack_items i WHERE i.remote = ?1 AND i.pack = o.name)",
-        )?
-        .query_map(params![id, SMALL as i64, pattern("p"), pattern("s")], object)?
-        .collect::<Result<_, _>>()?;
-    if waiting || small.len() < PILE {
-        return Ok(None);
-    }
-    let mut wanted: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
-    let mut items = db.prepare("SELECT entity, key FROM pack_items WHERE remote = ? AND pack = ?")?;
-    for pack in &small {
-        for row in items.query_map(params![id, pack.name], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
-            let (entity, key): (String, String) = row?;
-            if let Some(entity) = Entity::ALL.iter().position(|e| e.name() == entity) {
-                wanted.entry(entity).or_default().insert(key);
-            }
-        }
-    }
-    let roll = random_name(8);
-    let mut packs = Vec::new();
-    let mut records = Vec::new();
-    let mut names = Vec::new();
-    let mut size = 0;
-    let mut close = |records: &mut Vec<Record>, names: &mut Vec<Item>| -> Result<()> {
-        let name = vault.name("s", &format!("{roll}-{:04x}", packs.len()));
-        packs.push((name.clone(), write_pack(lib, vault, &name, std::mem::take(records))?, std::mem::take(names)));
-        Ok(())
-    };
-    for (entity, keys) in wanted {
-        for key in keys {
-            let entity = Entity::ALL[entity];
-            let Some(record) = records::load(&db, entity, &key)? else { continue };
-            size += record.1.len();
-            records.push(record);
-            names.push((entity, key, 0));
-            if size >= PACK_BYTES {
-                close(&mut records, &mut names)?;
-                size = 0;
-            }
-        }
-    }
-    if !records.is_empty() {
-        close(&mut records, &mut names)?;
-    }
-    Ok(Some(Rolled { packs, replaces: small }))
+    let packed = items.iter().filter(|i| i.size.is_some()).cloned().collect();
+    Ok(Some(Batch { pack: Some(make_pack(lib, vault, records, packed)?), items }))
 }
 
 impl Library {
     pub fn remotes(&self) -> Result<Vec<RemoteInfo>> {
         let db = self.read()?;
         let mut query = db.prepare(
-            "SELECT id, kind, config, synced_at, paused, (SELECT COUNT(*) FROM dirty WHERE remote = remotes.id) FROM remotes ORDER BY id",
+            "SELECT id, kind, config, synced_at, paused, (SELECT COUNT(*) FROM dirty WHERE remote = remotes.id),
+               (SELECT COALESCE(SUM(size), 0) FROM objects WHERE remote = remotes.id AND done <> 2)
+             FROM remotes ORDER BY id",
         )?;
         let rows = query.query_map([], |r| {
             Ok(RemoteInfo {
@@ -742,6 +763,7 @@ impl Library {
                 synced_at: r.get(3)?,
                 paused: r.get(4)?,
                 waiting: r.get(5)?,
+                stored: r.get::<_, i64>(6)? as u64,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -764,7 +786,8 @@ impl Library {
     /// Stops syncing with a remote. What is stored there stays.
     pub fn forget_remote(&self, id: i64) -> Result<()> {
         self.write(|w| {
-            for table in ["dirty", "objects", "pack_items", "sent_files"] {
+            w.tx.execute("DELETE FROM pack_items WHERE pack IN (SELECT id FROM objects WHERE remote = ?)", [id])?;
+            for table in ["dirty", "objects", "sent_files", "underway"] {
                 w.tx.execute(&format!("DELETE FROM {table} WHERE remote = ?"), [id])?;
             }
             w.tx.execute("DELETE FROM remotes WHERE id = ?", [id])?;

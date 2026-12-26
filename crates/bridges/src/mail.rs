@@ -288,7 +288,7 @@ fn position(text: &str) -> Option<Place> {
 #[async_trait]
 impl Remote for MailRemote {
     fn limits(&self) -> Limits {
-        Limits { max_object: 16 << 20, push_interval: 120, poll_interval: 120 }
+        Limits { max_object: 16 << 20, push_interval: 120, poll_interval: 120, settle: 0 }
     }
 
     async fn list(&self, cursor: Option<&str>) -> Result<Listing> {

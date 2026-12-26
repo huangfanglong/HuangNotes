@@ -66,6 +66,17 @@ npm run desktop:build    # make an installer in target/release/bundle
 The first device chooses a passphrase. Every other device signs in to the same
 place and enters it once. Nobody can recover the passphrase.
 
+**OneDrive.** The simplest way on Windows, where OneDrive is already there. Choose
+it in Settings, Sync: HuangNotes finds the folder that OneDrive keeps on the
+computer and puts its encrypted files into `HuangNotes` in it. OneDrive carries
+them to your other computers, which have to be signed in to the same Microsoft
+account. A free account has 5 GB, shared with everything else in OneDrive and with
+attachments in Outlook. OneDrive has to be running on each computer, which it does
+from the start unless you switched that off; HuangNotes says so if it isn't. The
+cloud at the lower left gets its check mark when OneDrive has uploaded everything, so
+that you know when the computer can be switched off. Resting the pointer on it, or
+Settings, Sync, tells how much is left.
+
 **Telegram.** Telegram wants every program to identify itself, so create an app
 at [my.telegram.org](https://my.telegram.org) under API development tools and
 enter its `api_id` and `api_hash` in Settings, Sync. HuangNotes then makes a
@@ -82,8 +93,8 @@ that Bridge shows. The library is stored as messages in a folder called
 HuangNotes and counts towards your Proton storage. Any other IMAP mailbox works
 too.
 
-**Without a paid Proton plan**, choose Folder and point it at a folder that
-Proton Drive's own app keeps in sync. Syncthing, a network share or a USB stick
+**Without a paid Proton plan**, choose OneDrive, or Folder and point it at a folder
+that Proton Drive's own app keeps in sync. Syncthing, a network share or a USB stick
 work the same way.
 
 **Your own server.** See below. It stores encrypted objects and can't read them
@@ -92,6 +103,18 @@ unless you also open the library on the server itself.
 If two devices change different paragraphs of a note while apart, both changes
 stay. If they change the same words, the later version stays in the text and the
 other one goes to the note's history.
+
+**Deleted notes.** What is in the trash stays in the sync places as well, so that
+every device can take it out again. What you delete for good or empty from the
+trash is deleted in all of them, with its history, pictures and videos, and you
+never have to tidy up there. In OneDrive and other folders the text follows an
+hour after the pictures, because the files that take its place get a head start.
+OneDrive keeps deleted files in its recycle bin for up to 30 days and counts them
+until then; when many go at once, it may ask whether you meant it. If you had
+written in a note that another device deleted without knowing, your text is kept
+as a new note.
+
+If files are deleted there by hand, HuangNotes stores them again.
 
 ## Server
 

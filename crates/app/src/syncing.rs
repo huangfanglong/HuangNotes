@@ -1,7 +1,7 @@
 //! Keeps the library in sync in the background: one worker for each remote.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -10,8 +10,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use huangnotes_bridges::{HttpRemote, MailConfig, MailRemote, SignIn, TelegramClient, TelegramConfig};
 use huangnotes_core::Library;
-use huangnotes_core::sync::{self, Outcome, Progress, RemoteInfo, SyncOptions, Vault};
-use huangnotes_remote::{FolderRemote, Limits, Remote};
+use huangnotes_core::sync::{self, Outcome, Progress, RemoteInfo, SyncOptions, Underway, Vault};
+use huangnotes_remote::{Carrier, FolderRemote, Limits, Remote};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::Event;
 use crate::error::{CallError, Result};
 use crate::secrets::Secrets;
+use crate::{cloud, onedrive};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +46,11 @@ pub struct SyncStatus {
     pub progress: Option<Progress>,
     pub synced_at: Option<i64>,
     pub waiting: u32,
+    /// Bytes that the library takes up there.
+    pub stored: u64,
+    /// What a program such as OneDrive hasn't uploaded yet. `None` where nobody
+    /// does that, or it can't be told.
+    pub uploading: Option<Underway>,
 }
 
 struct Worker {
@@ -55,6 +61,7 @@ struct Worker {
     remote: AsyncMutex<Option<Arc<dyn Remote>>>,
     telegram: Mutex<Option<TelegramClient>>,
     limits: Mutex<Option<Limits>>,
+    underway: Mutex<Option<Underway>>,
     /// First and latest local change that hasn't been sent.
     changed: Mutex<Option<(Instant, Instant)>>,
     nudge: Notify,
@@ -68,6 +75,8 @@ struct Worker {
 struct Draft {
     kind: String,
     config: Value,
+    /// A folder to make when it is connected.
+    make: Option<PathBuf>,
     secrets: Vec<(&'static str, String)>,
     remote: Arc<dyn Remote>,
     telegram: Option<TelegramClient>,
@@ -83,6 +92,21 @@ pub struct SyncManager {
     /// The window is in use. Without anyone looking, checks are rarer.
     active: AtomicBool,
     hub: Option<PathBuf>,
+}
+
+/// How often to look whether a program such as OneDrive has uploaded everything,
+/// as long as it hasn't, and while nobody uses the window.
+const LOOK: Duration = Duration::from_secs(3);
+const LOOK_RARELY: Duration = Duration::from_secs(30);
+
+/// A folder that the user chose. Whatever brings files there has no name here.
+fn some_folder(path: impl Into<PathBuf>) -> FolderRemote {
+    let name = "the program that keeps this folder in sync".into();
+    FolderRemote::carried(path, Carrier { name, uploaded: cloud::uploaded })
+}
+
+fn in_onedrive(path: impl Into<PathBuf>) -> FolderRemote {
+    FolderRemote::carried(path, Carrier { name: "OneDrive".into(), uploaded: cloud::uploaded })
 }
 
 /// Writing pauses this long before changes go out, so that a paragraph travels
@@ -125,6 +149,7 @@ impl SyncManager {
             remote: AsyncMutex::new(remote),
             telegram: Mutex::new(telegram),
             limits: Mutex::new(None),
+            underway: Mutex::new(None),
             changed: Mutex::new(None),
             nudge: Notify::new(),
             now: AtomicBool::new(false),
@@ -178,11 +203,16 @@ impl SyncManager {
             let pause = match result {
                 Ok(outcome) => {
                     failures = 0;
-                    self.set_state(&worker, State::Idle, None);
-                    if !outcome.conflicts.is_empty() || !outcome.recovered.is_empty() {
-                        let _ = self
-                            .events
-                            .send(Event::Merged { conflicts: outcome.conflicts, recovered: outcome.recovered });
+                    self.look(&worker).await;
+                    if worker.kind == "onedrive" && !onedrive::is_running() {
+                        // Everything is in its folder, but it goes no further.
+                        self.set_state(&worker, State::Offline, Some(onedrive::NOT_RUNNING.into()));
+                    } else {
+                        self.set_state(&worker, State::Idle, None);
+                    }
+                    let Outcome { conflicts, recovered, rescued, .. } = outcome;
+                    if !conflicts.is_empty() || !recovered.is_empty() || !rescued.is_empty() {
+                        let _ = self.events.send(Event::Merged { conflicts, recovered, rescued });
                     }
                     None
                 }
@@ -206,7 +236,8 @@ impl SyncManager {
     /// the pause.
     async fn wait(&self, worker: &Worker, pause: Option<Duration>) {
         let start = Instant::now();
-        let limits = worker.limits.lock().unwrap_or(Limits { max_object: 0, push_interval: 30, poll_interval: 60 });
+        let limits =
+            worker.limits.lock().unwrap_or(Limits { max_object: 0, push_interval: 30, poll_interval: 60, settle: 0 });
         loop {
             if worker.now.load(Ordering::Relaxed) || worker.stopped.load(Ordering::Relaxed) {
                 return;
@@ -228,13 +259,31 @@ impl SyncManager {
             if due <= Instant::now() {
                 return;
             }
+            let underway = worker.underway.lock().is_some_and(|u| u.files > 0);
+            let gap = if self.active.load(Ordering::Relaxed) { LOOK } else { LOOK_RARELY };
             tokio::select! {
                 _ = sleep_until(due) => {}
+                _ = tokio::time::sleep(gap), if underway => self.look(worker).await,
                 _ = worker.nudge.notified() => {}
             }
             if worker.state.lock().0 == State::Paused {
                 return;
             }
+        }
+    }
+
+    /// Looks how far a program such as OneDrive has come with what was put into
+    /// its folder.
+    async fn look(&self, worker: &Worker) {
+        let Ok(remote) = self.remote(worker).await else { return };
+        match sync::underway(&self.lib, worker.id, &*remote).await {
+            Ok(now) => {
+                let before = std::mem::replace(&mut *worker.underway.lock(), now);
+                if before != now {
+                    self.announce();
+                }
+            }
+            Err(e) => tracing::warn!("looking after the files of {}: {e}", worker.kind),
         }
     }
 
@@ -284,14 +333,28 @@ impl SyncManager {
         let text = |name: &str| config.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let saved = |name: &str| self.secrets.get(&secret(worker.id, name)).unwrap_or_default();
         let remote: Arc<dyn Remote> = match worker.kind.as_str() {
-            "folder" => Arc::new(FolderRemote::new(text("path"))),
+            "folder" => Arc::new(some_folder(text("path"))),
+            "onedrive" => {
+                let mut path = PathBuf::from(text("path"));
+                if !path.is_dir() {
+                    // Perhaps the user moved OneDrive to another folder or drive.
+                    let moved = onedrive::find().into_iter().find(|one| one.name == text("name"));
+                    if let Some(moved) = moved.map(|one| one.path.join(onedrive::FOLDER)).filter(|path| path.is_dir()) {
+                        path = moved;
+                        self.save_config(worker, json!({ "path": path, "name": text("name") }))?;
+                    }
+                }
+                Arc::new(in_onedrive(path))
+            }
             "hub" => Arc::new(FolderRemote::new(self.hub.clone().unwrap_or_default())),
             "server" => Arc::new(HttpRemote::new(&text("url"), &saved("token"))?),
             "mail" => {
                 let mut mail: MailConfig = serde_json::from_value(config.clone())?;
                 mail.password = saved("password");
                 let (remote, mail) = MailRemote::connect(mail).await?;
-                self.save_config(worker, &mail)?;
+                let mut config = serde_json::to_value(&mail)?;
+                config["name"] = mail.user.clone().into();
+                self.save_config(worker, config)?;
                 Arc::new(remote)
             }
             "telegram" => {
@@ -316,9 +379,7 @@ impl SyncManager {
         Ok(remote)
     }
 
-    fn save_config(&self, worker: &Worker, mail: &MailConfig) -> Result<()> {
-        let mut config = serde_json::to_value(mail)?;
-        config["name"] = mail.user.clone().into();
+    fn save_config(&self, worker: &Worker, config: Value) -> Result<()> {
         if *worker.config.lock() != config {
             self.lib.update_remote(worker.id, &config)?;
             *worker.config.lock() = config;
@@ -342,6 +403,7 @@ impl SyncManager {
         let mut out = Vec::new();
         for info in self.lib.remotes()? {
             let state = workers.get(&info.id).map(|w| w.state.lock().clone());
+            let uploading = workers.get(&info.id).and_then(|w| *w.underway.lock());
             let (state, message, progress) = state.unwrap_or((State::Paused, None, None));
             let name = info.config.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
             out.push(SyncStatus {
@@ -353,6 +415,8 @@ impl SyncManager {
                 progress,
                 synced_at: info.synced_at,
                 waiting: info.waiting,
+                stored: info.stored,
+                uploading,
             });
         }
         Ok(out)
@@ -419,7 +483,7 @@ impl SyncManager {
     /// Reaches a place and looks what is there, before anything is stored.
     pub async fn prepare(&self, kind: &str, fields: &Value) -> Result<Value> {
         let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
-        if self.lib.remotes()?.iter().any(|r| r.kind == kind && matches!(kind, "telegram" | "hub")) {
+        if self.lib.remotes()?.iter().any(|r| r.kind == kind && matches!(kind, "telegram" | "hub" | "onedrive")) {
             return Err(CallError::invalid("This is connected already."));
         }
         let draft = match kind {
@@ -431,8 +495,30 @@ impl SyncManager {
                 Draft {
                     kind: kind.into(),
                     config: json!({ "path": path, "name": path }),
+                    make: None,
                     secrets: Vec::new(),
-                    remote: Arc::new(FolderRemote::new(path)),
+                    remote: Arc::new(some_folder(path)),
+                    telegram: None,
+                }
+            }
+            "onedrive" => {
+                let accounts = onedrive::find();
+                let chosen = accounts.iter().find(|one| accounts.len() == 1 || one.path == Path::new(&text("path")));
+                let Some(one) = chosen else {
+                    if accounts.is_empty() {
+                        return Err(CallError::invalid(
+                            "OneDrive isn't set up on this computer. Open the OneDrive app and sign in, then choose it here again.",
+                        ));
+                    }
+                    return Ok(json!({ "accounts": accounts }));
+                };
+                let path = one.path.join(onedrive::FOLDER);
+                Draft {
+                    kind: kind.into(),
+                    config: json!({ "path": path, "name": one.name }),
+                    make: Some(path.clone()),
+                    secrets: Vec::new(),
+                    remote: Arc::new(in_onedrive(path)),
                     telegram: None,
                 }
             }
@@ -442,6 +528,7 @@ impl SyncManager {
                 Draft {
                     kind: kind.into(),
                     config: json!({ "name": "This server" }),
+                    make: None,
                     secrets: Vec::new(),
                     remote: Arc::new(FolderRemote::new(path)),
                     telegram: None,
@@ -452,6 +539,7 @@ impl SyncManager {
                 Draft {
                     kind: kind.into(),
                     config: json!({ "url": url, "name": url }),
+                    make: None,
                     remote: Arc::new(HttpRemote::new(&url, &token)?),
                     secrets: vec![("token", token)],
                     telegram: None,
@@ -467,6 +555,7 @@ impl SyncManager {
                 Draft {
                     kind: kind.into(),
                     config: saved,
+                    make: None,
                     secrets: vec![("password", password)],
                     remote: Arc::new(remote),
                     telegram: None,
@@ -481,6 +570,7 @@ impl SyncManager {
                 Draft {
                     kind: kind.into(),
                     config: json!({ "apiId": api_id, "name": name }),
+                    make: None,
                     // Taken after the channel was found, which it then remembers.
                     secrets: vec![("hash", hash.clone()), ("session", BASE64.encode(client.session()))],
                     remote,
@@ -489,9 +579,16 @@ impl SyncManager {
             }
             _ => return Err(CallError::invalid("This version can't sync with that.")),
         };
-        let there = sync::libraries(&*draft.remote).await?;
+        let there = match &draft.make {
+            Some(folder) if !folder.is_dir() => Vec::new(),
+            _ => sync::libraries(&*draft.remote).await?,
+        };
+        let folder = draft.make.clone();
         *self.draft.lock().await = Some(draft);
         Ok(json!({
+            // Where the files will be, if the user didn't choose the place.
+            "folder": folder,
+            "waits": (kind == "onedrive" && !onedrive::is_running()).then_some(onedrive::NOT_RUNNING),
             // When a library was first stored there, oldest first.
             "libraries": there.iter().map(|l| l.created_at).collect::<Vec<_>>(),
             // This library already has a passphrase from another place.
@@ -503,6 +600,9 @@ impl SyncManager {
     pub async fn connect(self: &Arc<Self>, passphrase: &str, new: bool) -> Result<()> {
         let mut slot = self.draft.lock().await;
         let draft = slot.as_ref().ok_or_else(|| CallError::invalid("Choose a place to sync with first."))?;
+        if let Some(folder) = &draft.make {
+            std::fs::create_dir_all(folder)?;
+        }
         let (id, vault) = sync::attach(&self.lib, &*draft.remote, &draft.kind, &draft.config, passphrase, new).await?;
         self.secrets.set(&format!("vault:{}", vault.id()), &vault.key_text())?;
         for (name, value) in &draft.secrets {

@@ -475,7 +475,7 @@ impl Write<'_> {
     }
 
     /// Copies a note's own data to a new id, without its place in the tree.
-    fn copy(&self, from: &str, to: &str) -> Result<()> {
+    pub fn copy(&self, from: &str, to: &str) -> Result<()> {
         let key = self.lib.key();
         let (kind, title, sealed, meta): (String, String, Option<Vec<u8>>, String) =
             self.tx.query_row("SELECT kind, title, sealed_title, meta FROM notes WHERE id = ?", [from], |r| {
@@ -712,23 +712,32 @@ impl Write<'_> {
         self.place(id, home.as_deref().unwrap_or(ROOT), &Place::Last)
     }
 
-    /// Erases a note, its history and its links. An empty row stays behind to
-    /// tell other devices.
+    /// Erases a note, its history and its links. That is final, on every
+    /// device. An empty row stays behind to tell the others.
     pub fn purge(&self, id: &str) -> Result<()> {
-        let clock = self.stamp();
         self.tx.execute(
-            "UPDATE notes SET purged = 1, title = '', sealed_title = NULL, meta = '{}', meta_clocks = '{}',
-               words = 0, chars = 0, state_clock = ? WHERE id = ?",
-            params![clock, id],
+            "UPDATE notes SET purged = 1, state_clock = ?1,
+               seen = COALESCE((SELECT versions FROM contents WHERE note_id = ?2), '{}') WHERE id = ?2",
+            params![self.stamp(), id],
         )?;
-        self.erase(id)?;
+        self.erase(id, now_ms())?;
         self.changed_note(id);
         self.mark(Entity::Note, id)
     }
 
-    /// Removes everything a purged note owned on this device.
-    pub fn erase(&self, id: &str) -> Result<()> {
+    /// Removes everything a purged note owned on this device. What remotes hold
+    /// of its text is written anew without it from `due` on.
+    pub fn erase(&self, id: &str, due: i64) -> Result<()> {
+        self.tx.execute(
+            "UPDATE objects SET due = MIN(COALESCE(due, ?1), ?1) WHERE done = 1 AND id IN (
+               SELECT pack FROM pack_items WHERE entity IN ('note', 'content') AND key = ?2
+               UNION SELECT i.pack FROM revisions r JOIN pack_items i ON i.entity = 'revision' AND i.key = r.id
+                 WHERE r.note_id = ?2)",
+            params![due, id],
+        )?;
         for sql in [
+            "UPDATE notes SET title = '', sealed_title = NULL, meta = '{}', meta_clocks = '{}', words = 0, chars = 0
+               WHERE id = ?",
             "DELETE FROM contents WHERE note_id = ?",
             "DELETE FROM bases WHERE note_id = ?",
             "DELETE FROM file_uses WHERE owner IN (SELECT 'revision ' || id FROM revisions WHERE note_id = ?)",

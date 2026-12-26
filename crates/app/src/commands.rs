@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use huangnotes_core::{Error, Library};
+use huangnotes_core::{Error, Library, ProtectStatus};
 use huangnotes_doc::{ImportedMedia, ImportedSource};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -68,7 +68,7 @@ async fn sync_call(app: &Arc<App>, command: &str, a: &mut Args) -> Result<Value>
         "sync.remove" => sync.remove(a.get("id")?).await?,
         "sync.prepare" => {
             let kind = a.text("kind")?;
-            if kind == "folder" {
+            if matches!(kind.as_str(), "folder" | "onedrive") {
                 desktop_only(app)?;
             }
             return sync.prepare(&kind, &Value::Object(std::mem::take(&mut a.0))).await;
@@ -270,6 +270,10 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             *app.last_use.lock() = Instant::now();
             let status = lib.protection()?;
             app.emit(Event::Protection { status });
+            if status == ProtectStatus::Unlocked {
+                // It may have been waiting for that.
+                app.sync.sync_now();
+            }
             return json(status);
         }
         "protect.note" => lib.protect(&a.text("id")?, a.get("on")?, a.flag("inside")?)?,

@@ -2,12 +2,11 @@
   import { call } from '../../lib/api';
   import { library } from '../../lib/state/library.svelte';
   import { attempt, toasts } from '../../lib/state/toasts.svelte';
-  import { ago } from '../../lib/time';
+  import { describe } from '../../lib/sync';
   import type { SyncStatus } from '../../lib/types';
   import { askText, confirm } from '../../lib/ui/ask.svelte';
   import Button from '../../lib/ui/Button.svelte';
   import Field from '../../lib/ui/Field.svelte';
-  import { plural } from '../../lib/words';
   import SyncSetup, { PLACES } from './SyncSetup.svelte';
 
   let adding = $state(false);
@@ -18,14 +17,6 @@
   });
 
   const placeName = (remote: SyncStatus) => PLACES.find((p) => p.kind === remote.kind)?.label ?? remote.kind;
-
-  function describe(remote: SyncStatus): string {
-    if (remote.message) return remote.message;
-    if (remote.state === 'paused') return 'Paused';
-    if (remote.state === 'syncing') return 'Syncing now';
-    const waiting = remote.waiting ? `, ${plural(remote.waiting, 'change')} waiting` : '';
-    return remote.syncedAt ? `Synced ${ago(remote.syncedAt)}${waiting}` : `Not synced yet${waiting}`;
-  }
 
   async function disconnect(remote: SyncStatus) {
     const sure = await confirm({
@@ -101,6 +92,10 @@
         <option value="opened">Get each one when I open it</option>
       </select>
     </Field>
+    <p class="prose">
+      What you delete for good or empty from the trash is deleted in all these places too, with its pictures and videos. You never
+      have to tidy up there.
+    </p>
     <p class="prose">
       Two devices that change the same note while apart are brought together paragraph by paragraph. If both changed the same
       words, the later version stays in the text and the other one goes to the note's history.

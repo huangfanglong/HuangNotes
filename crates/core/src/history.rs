@@ -80,7 +80,7 @@ impl Library {
         Ok(self.load_revision(&*self.read()?, id)?.1)
     }
 
-    fn load_revision(&self, db: &rusqlite::Connection, id: &str) -> Result<(String, Value)> {
+    pub(crate) fn load_revision(&self, db: &rusqlite::Connection, id: &str) -> Result<(String, Value)> {
         let (note, bytes, sealed): (String, Vec<u8>, bool) = db
             .query_row("SELECT note_id, body, sealed FROM revisions WHERE id = ? AND deleted = 0", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))

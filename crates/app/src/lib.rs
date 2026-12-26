@@ -1,11 +1,13 @@
 //! Everything the interface can ask for, whether it runs on the desktop or is
 //! served by a HuangNotes server.
 
+mod cloud;
 mod commands;
 mod error;
 mod fetch;
 mod fonts;
 pub mod media;
+mod onedrive;
 mod secrets;
 mod syncing;
 
@@ -52,10 +54,12 @@ pub enum Event {
     Sync {
         remotes: Vec<SyncStatus>,
     },
-    /// Two devices changed the same words, or a note lost its place.
+    /// Two devices changed the same words, or a note lost its place, or one was
+    /// deleted elsewhere that had been written in here.
     Merged {
         conflicts: Vec<String>,
         recovered: Vec<String>,
+        rescued: Vec<String>,
     },
     Protection {
         status: ProtectStatus,
@@ -124,7 +128,8 @@ impl App {
         });
     }
 
-    /// Daily backups, and locking protected notes after a while without use.
+    /// Daily backups, clearing files that nothing shows any more, and locking
+    /// protected notes after a while without use.
     fn keep_house(self: &Arc<Self>) {
         let app = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -142,6 +147,10 @@ impl App {
                     app.emit(Event::Protection { status: ProtectStatus::Locked });
                 }
                 if minutes.is_multiple_of(3 * 60) {
+                    let lib = app.lib.clone();
+                    if let Ok(Err(e)) = tokio::task::spawn_blocking(move || lib.clear_unused_files()).await {
+                        tracing::warn!("clearing unused files failed: {e}");
+                    }
                     let keep = app.lib.local("backups").ok().flatten().and_then(|v| v.as_u64()).unwrap_or(7);
                     if keep > 0 {
                         let lib = app.lib.clone();

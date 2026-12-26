@@ -233,7 +233,9 @@ impl Write<'_> {
                     self.tx.prepare_cached("INSERT OR IGNORE INTO links VALUES (?, ?)")?.execute([id, &target])?;
                 }
             }
-            Ok(None) | Err(Error::Locked) => {}
+            Ok(None) => {}
+            // What it shows is not known until it is unlocked or another device tells.
+            Err(Error::Locked) => self.add_file_uses(id, &[UNKNOWN.into()])?,
             Err(e) => return Err(e),
         }
         self.derive_file_uses(id)?;
@@ -291,6 +293,16 @@ impl Write<'_> {
         }
         Ok(())
     }
+}
+
+/// Stands among the files of a note that is locked, for those not known.
+pub(crate) const UNKNOWN: &str = "?";
+
+/// The same without knowing the kind. No note has both.
+pub(crate) fn files_of_any_kind(content: &Value) -> Vec<String> {
+    let mut found = files("text", content);
+    found.extend(files("", content));
+    found
 }
 
 /// Text notes say what they use in their nodes. Every other kind keeps two

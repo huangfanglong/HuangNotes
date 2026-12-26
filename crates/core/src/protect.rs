@@ -4,7 +4,7 @@
 use rusqlite::params;
 use serde::Serialize;
 
-use crate::content::{Body, body, seal_name};
+use crate::content::{Body, UNKNOWN, body, files_of_any_kind, seal_name};
 use crate::crypto::{Key, Keyring, WrappedKey};
 use crate::error::{Error, Result};
 use crate::library::{Entity, Library, Write, exists};
@@ -91,6 +91,7 @@ impl Library {
         *self.0.protection.write() = Keyring::new(keys);
         self.write(|w| {
             w.settle_protection()?;
+            w.settle_file_uses()?;
             w.changed_everything();
             Ok(())
         })
@@ -192,6 +193,30 @@ impl Write<'_> {
         self.changed_content(id, &hash);
         self.store_body(id, &Body { bytes, sealed: on, hash, versions, merged: false, clock: self.stamp() })?;
         self.mark(Entity::Content, id)
+    }
+
+    /// Finds out which files notes show that arrived while they were locked.
+    fn settle_file_uses(&self) -> Result<()> {
+        let owners: Vec<String> = self
+            .tx
+            .prepare("SELECT owner FROM file_uses WHERE hash = ?")?
+            .query_map([UNKNOWN], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for owner in owners {
+            let known = match owner.strip_prefix("revision ") {
+                Some(id) => self
+                    .lib
+                    .load_revision(&self.tx, id)
+                    .and_then(|(_, content)| self.put_file_uses(&owner, &files_of_any_kind(&content))),
+                None => self.lib.load(&self.tx, &owner).and_then(|_| self.derive_file_uses(&owner)),
+            };
+            match known {
+                // Its password is another one.
+                Err(Error::Locked) => {}
+                done => done?,
+            }
+        }
+        Ok(())
     }
 
     /// Brings content that arrived while the notes were locked into the form

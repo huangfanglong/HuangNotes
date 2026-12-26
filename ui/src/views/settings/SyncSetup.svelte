@@ -1,9 +1,16 @@
 <script lang="ts" module>
   import { desktop } from '../../lib/api';
 
-  type Kind = 'telegram' | 'mail' | 'server' | 'folder' | 'hub';
+  type Kind = 'onedrive' | 'telegram' | 'mail' | 'server' | 'folder' | 'hub';
 
   export const PLACES: { kind: Kind; label: string; icon: string; text: string; here: boolean }[] = [
+    {
+      kind: 'onedrive',
+      label: 'OneDrive',
+      icon: 'cloud',
+      text: 'The OneDrive folder of this computer. A free account has 5 GB.',
+      here: desktop,
+    },
     {
       kind: 'telegram',
       label: 'Telegram',
@@ -24,7 +31,7 @@
       kind: 'folder',
       label: 'Folder',
       icon: 'folder-open',
-      text: 'One that another program carries between your devices, such as Proton Drive or Syncthing.',
+      text: 'Any other that a program carries between your devices, such as Proton Drive or Syncthing.',
       here: desktop,
     },
   ];
@@ -42,7 +49,10 @@
   let { onconnected, onclose, cancel }: { onconnected: () => void; onclose: () => void; cancel: boolean } = $props();
 
   let kind = $state<Kind | null>(null);
-  let there = $state.raw<{ libraries: number[]; known: boolean } | null>(null);
+  /** What is in the chosen place. `folder` is set if the app chose it, `waits` if nothing goes on from there now. */
+  let there = $state.raw<{ libraries: number[]; known: boolean; folder: string | null; waits: string | null } | null>(null);
+  /** More than one OneDrive on this computer. */
+  let accounts = $state.raw<{ name: string; path: string }[] | null>(null);
   let fresh = $state(false);
   let busy = $state(false);
   let problem = $state<string | null>(null);
@@ -54,9 +64,12 @@
   let passphrase = $state('');
   let again = $state('');
 
-  const places = $derived(PLACES.filter((p) => p.here && !(p.kind === 'telegram' && library.remotes.some((r) => r.kind === 'telegram'))));
+  const once: Kind[] = ['onedrive', 'telegram'];
+  const places = $derived(PLACES.filter((p) => p.here && !(once.includes(p.kind) && library.remotes.some((r) => r.kind === p.kind))));
   const joining = $derived(there !== null && !there.known && there.libraries.length > 0 && !fresh);
   const making = $derived(there !== null && !there.known && !joining);
+  /** The files of another device may still be on their way. */
+  const carried = $derived(kind === 'onedrive' || kind === 'folder');
 
   async function run(work: () => Promise<void>) {
     busy = true;
@@ -69,12 +82,17 @@
     busy = false;
   }
 
-  const prepare = (fields: object) => run(async () => void (there = await call('sync.prepare', { kind, ...fields })));
+  const prepare = (fields: object) =>
+    run(async () => {
+      const found = await call<NonNullable<typeof there> & { accounts?: typeof accounts }>('sync.prepare', { kind, ...fields });
+      accounts = found.accounts ?? null;
+      there = accounts ? null : found;
+    });
 
   async function pick(next: Kind) {
     problem = null;
     kind = next;
-    if (next === 'hub') await prepare({});
+    if (next === 'hub' || next === 'onedrive') await prepare({});
     if (next === 'folder') {
       const path = await chooseFolder();
       if (path) await prepare({ path });
@@ -97,7 +115,7 @@
 
   function back() {
     problem = null;
-    there = null;
+    there = accounts = null;
     fresh = false;
     kind = null;
   }
@@ -121,6 +139,14 @@
   {#if cancel}<div class="buttons"><Button onclick={onclose}>Cancel</Button></div>{/if}
 {:else if there}
   <form onsubmit={connect}>
+    {#if there.folder}<p class="prose">Your notes will be stored in <span class="path">{there.folder}</span>.</p>{/if}
+    {#if there.waits}<p class="problem" role="alert">{there.waits}</p>{/if}
+    {#if making && carried && !there.libraries.length}
+      <p class="prose">
+        There is nothing from HuangNotes there yet. If another computer syncs there already, wait until its files have arrived
+        here, then go back and choose this place again.
+      </p>
+    {/if}
     {#if there.known}
       <p class="prose">Enter the sync passphrase this library already has.</p>
       <Field label="Sync passphrase"><input type="password" bind:value={passphrase} required autocomplete="current-password" /></Field>
@@ -147,6 +173,21 @@
       <Button kind="solid" type="submit" {busy}>{joining ? 'Open the library' : 'Connect'}</Button>
     </div>
   </form>
+{:else if accounts}
+  <p class="prose">Which OneDrive should your notes go to?</p>
+  <ul>
+    {#each accounts as { name, path } (path)}
+      <li>
+        <button type="button" onclick={() => prepare({ path })}>
+          <Icon name="cloud" size={22} />
+          <span><strong>{name}</strong>{#if name !== path}<span>{path}</span>{/if}</span>
+          <Icon name="caret-right" size={16} />
+        </button>
+      </li>
+    {/each}
+  </ul>
+  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  <div class="buttons"><Button onclick={back}>Back</Button></div>
 {:else if kind === 'telegram'}
   <TelegramSignIn ondone={() => prepare({})} onback={back} {problem} finishing={busy} />
 {:else if kind === 'mail'}
@@ -256,6 +297,10 @@
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 0.18em;
+  }
+  .path {
+    color: var(--ink);
+    overflow-wrap: anywhere;
   }
   .problem {
     max-width: 60ch;

@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use crate::content::UNKNOWN;
 use crate::crypto::SealedFile;
 use crate::error::{Error, Result};
 use crate::fonts::is_font;
@@ -90,21 +91,21 @@ impl Upload {
         let found = inspect(&self.path, &self.name)?;
         let to = plain_path(self.lib.dir(), &hash);
         fs::create_dir_all(to.parent().unwrap_or(self.lib.dir()))?;
-        let known = self.lib.file(&hash)?;
-        if known.as_ref().is_some_and(|k| k.sealed) {
-            // Already here for a protected note. The new use is a plain one.
-            fs::rename(&self.path, &to)?;
-            let _ = fs::remove_file(sealed_path(self.lib.dir(), &hash));
-        } else if to.exists() {
-            fs::remove_file(&self.path)?;
-        } else {
-            fs::rename(&self.path, &to)?;
-        }
         self.lib.write(|w| {
+            // In here, so that the same file isn't cleared away at this moment.
+            if file(&w.tx, &hash)?.is_some_and(|known| known.sealed) {
+                // Already here for a protected note. The new use is a plain one.
+                fs::rename(&self.path, &to)?;
+                let _ = fs::remove_file(sealed_path(self.lib.dir(), &hash));
+            } else if to.exists() {
+                fs::remove_file(&self.path)?;
+            } else {
+                fs::rename(&self.path, &to)?;
+            }
             w.tx.execute(
                 "INSERT INTO files (hash, size, mime, name, width, height, animated, created_at, here, clock)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                 ON CONFLICT DO UPDATE SET here = 1, sealed = 0",
+                 ON CONFLICT DO UPDATE SET here = 1, sealed = 0, unused_since = NULL",
                 params![
                     hash,
                     self.size as i64,
@@ -275,6 +276,55 @@ impl Library {
         })
     }
 
+    /// Notes since when nothing shows a file, and which are shown again.
+    pub(crate) fn mark_unused_files(&self) -> Result<()> {
+        self.maintain(|db| {
+            // While it isn't known what a locked note shows, any file may be in use.
+            db.execute(
+                "UPDATE files SET unused_since = ? WHERE unused_since IS NULL
+                   AND NOT EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = files.hash)
+                   AND NOT EXISTS(SELECT 1 FROM file_uses WHERE hash = ?)",
+                params![now_ms(), UNKNOWN],
+            )?;
+            db.execute(
+                "UPDATE files SET unused_since = NULL WHERE unused_since IS NOT NULL
+                   AND EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = files.hash)",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Deletes files from this device that nothing has shown for a month. Until
+    /// then an edit that is undone finds them, and so does another device whose
+    /// notes still show them.
+    pub fn clear_unused_files(&self) -> Result<()> {
+        self.mark_unused_files()?;
+        let old: Vec<FileInfo> = self
+            .read()?
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM files WHERE here = 1 AND unused_since < ?
+                   AND NOT EXISTS(SELECT 1 FROM file_uses WHERE hash = ?)"
+            ))?
+            .query_map(params![now_ms() - 30 * 86_400_000, UNKNOWN], info)?
+            .collect::<Result<_, _>>()?;
+        for file in old {
+            self.write(|w| {
+                let unused = w.tx.execute(
+                    "UPDATE files SET here = 0 WHERE hash = ?1 AND NOT EXISTS(SELECT 1 FROM file_uses WHERE hash = ?1)",
+                    [&file.hash],
+                )?;
+                if unused > 0 {
+                    remove_thumbnails(self.dir(), &file.hash);
+                    // Left behind, it would only take up room.
+                    let _ = fs::remove_file(self.stored_file(&file));
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     /// The file as it is stored, for sending it on.
     pub(crate) fn stored_file(&self, info: &FileInfo) -> PathBuf {
         if info.sealed { sealed_path(self.dir(), &info.hash) } else { plain_path(self.dir(), &info.hash) }
@@ -320,11 +370,7 @@ impl Write<'_> {
                 out.sync_all()?;
             } else {
                 SealedFile::write(key.first(), File::open(&plain)?, info.size, &sealed)?;
-                for width in [160, 480, 960, 1920] {
-                    for kind in ["jpg", "png"] {
-                        let _ = fs::remove_file(dir.join("thumbnails").join(format!("{hash}-{width}.{kind}")));
-                    }
-                }
+                remove_thumbnails(dir, hash);
             }
             self.tx.execute("UPDATE files SET sealed = ? WHERE hash = ?", params![!open_use, hash])?;
             // The database row is not committed yet, but losing power between
@@ -332,6 +378,14 @@ impl Write<'_> {
             let _ = fs::remove_file(if open_use { sealed } else { plain });
         }
         Ok(())
+    }
+}
+
+fn remove_thumbnails(dir: &Path, hash: &str) {
+    for width in [160, 480, 960, 1920] {
+        for kind in ["jpg", "png"] {
+            let _ = fs::remove_file(dir.join("thumbnails").join(format!("{hash}-{width}.{kind}")));
+        }
     }
 }
 
@@ -468,6 +522,45 @@ mod tests {
     use super::*;
     use crate::library::testing::*;
     use image::{Frame, RgbImage, RgbaImage};
+
+    #[test]
+    fn unused_files_leave_the_disk_after_a_month() {
+        let lib = library();
+        let id = lib.add(crate::ROOT, "One");
+        let file = lib.add_file("harbour.png", &picture(300, 200)).unwrap();
+        let show = |cover: serde_json::Value| {
+            lib.set_meta(&id, serde_json::json!({ "cover": cover }).as_object().unwrap()).unwrap();
+        };
+        let path = plain_path(lib.dir(), &file.hash);
+        let later = |days: i64| {
+            let sql = format!("UPDATE files SET unused_since = unused_since - {}", days * 86_400_000);
+            lib.maintain(|db| Ok(db.execute(&sql, [])?)).unwrap();
+            lib.clear_unused_files().unwrap();
+        };
+        show(file.hash.clone().into());
+        lib.thumbnail(&file.hash, 160).unwrap().unwrap();
+        later(40);
+        show(serde_json::Value::Null);
+        later(0);
+        later(29);
+        assert!(path.exists(), "an edit can still be undone");
+        // Shown again, it starts over.
+        show(file.hash.clone().into());
+        later(0);
+        show(serde_json::Value::Null);
+        later(0);
+        later(29);
+        assert!(path.exists());
+        later(2);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_dir(lib.dir().join("thumbnails")).unwrap().count(), 0);
+        assert!(!lib.file(&file.hash).unwrap().unwrap().here);
+        assert_eq!(lib.totals().unwrap().files, 0);
+
+        // The same picture can be added again.
+        lib.add_file("harbour.png", &picture(300, 200)).unwrap();
+        assert!(path.exists() && lib.file(&file.hash).unwrap().unwrap().here);
+    }
 
     fn picture(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();

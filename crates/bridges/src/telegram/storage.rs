@@ -470,7 +470,7 @@ impl TelegramRemote {
 #[async_trait]
 impl Remote for TelegramRemote {
     fn limits(&self) -> Limits {
-        Limits { max_object: MAX_OBJECT, push_interval: 20, poll_interval: 30 }
+        Limits { max_object: MAX_OBJECT, push_interval: 20, poll_interval: 30, settle: 0 }
     }
 
     async fn list(&self, cursor: Option<&str>) -> Result<Listing> {

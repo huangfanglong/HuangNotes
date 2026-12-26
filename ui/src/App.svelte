@@ -87,6 +87,12 @@
             run: () => workspace.open(event.recovered[0]!),
           });
         }
+        if (event.rescued.length) {
+          toasts.show('Another device deleted a note that you had written in here. Your text is kept as a new note.', {
+            label: 'Show it',
+            run: () => workspace.open(event.rescued[0]!),
+          });
+        }
       }
     }
   }

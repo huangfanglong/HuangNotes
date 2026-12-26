@@ -244,7 +244,8 @@ impl Library {
         Ok(self.read()?.query_row(
             "SELECT (SELECT COUNT(*) FROM notes WHERE trashed_at IS NULL AND purged = 0 AND kind <> 'root'),
                (SELECT COALESCE(SUM(words), 0) FROM notes WHERE trashed_at IS NULL AND purged = 0),
-               (SELECT COUNT(*) FROM files), (SELECT COALESCE(SUM(size), 0) FROM files)",
+               (SELECT COUNT(*) FROM files WHERE here = 1 OR unused_since IS NULL),
+               (SELECT COALESCE(SUM(size), 0) FROM files WHERE here = 1 OR unused_since IS NULL)",
             [],
             |r| Ok(Totals { notes: r.get(0)?, words: r.get(1)?, files: r.get(2)?, file_bytes: r.get(3)? }),
         )?)
@@ -446,6 +447,13 @@ pub(crate) mod testing {
     }
 
     impl TestLibrary {
+        /// Closes it and opens it again, as when the app is started anew.
+        pub fn reopen(self) -> Self {
+            let Self { lib, dir } = self;
+            drop(lib);
+            Self { lib: Library::open(&options(dir.path())).unwrap(), dir }
+        }
+
         pub fn add(&self, parent: &str, title: &str) -> String {
             self.add_text(parent, title, &[])
         }

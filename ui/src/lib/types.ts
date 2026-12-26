@@ -268,13 +268,17 @@ export type Protection = 'unset' | 'locked' | 'unlocked';
 
 export interface SyncStatus {
   id: number;
-  kind: 'telegram' | 'mail' | 'server' | 'folder' | 'hub';
+  kind: 'onedrive' | 'telegram' | 'mail' | 'server' | 'folder' | 'hub';
   name: string;
   state: 'idle' | 'syncing' | 'offline' | 'attention' | 'paused';
   message: string | null;
   progress: { step: 'receiving' | 'sending' | 'sendingFiles' | 'receivingFiles'; done: number; total: number } | null;
   syncedAt: number | null;
   waiting: number;
+  /** Bytes that the library takes up there. */
+  stored: number;
+  /** What OneDrive or a program like it hasn't uploaded yet, `null` where that can't be told. */
+  uploading: { files: number; bytes: number; since: number | null } | null;
 }
 
 export interface LibraryInfo {
@@ -302,6 +306,6 @@ export interface Changes {
 export type LibraryEvent =
   | Changes
   | { type: 'sync'; remotes: SyncStatus[] }
-  | { type: 'merged'; conflicts: string[]; recovered: string[] }
+  | { type: 'merged'; conflicts: string[]; recovered: string[]; rescued: string[] }
   | { type: 'protection'; status: Protection }
   | { type: 'import'; notes: number };

@@ -46,7 +46,7 @@ fn check(store: &Store) -> Result<()> {
 #[async_trait]
 impl Remote for MemoryRemote {
     fn limits(&self) -> Limits {
-        Limits { max_object: 8 << 20, push_interval: 0, poll_interval: 1 }
+        Limits { max_object: 8 << 20, push_interval: 0, poll_interval: 1, settle: 0 }
     }
 
     async fn list(&self, cursor: Option<&str>) -> Result<Listing> {

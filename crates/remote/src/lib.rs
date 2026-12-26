@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 mod folder;
 mod memory;
 
-pub use folder::FolderRemote;
+pub use folder::{Carrier, FolderRemote};
 pub use memory::MemoryRemote;
 
 /// One object as the remote knows it.
@@ -38,6 +38,9 @@ pub struct Limits {
     pub push_interval: u64,
     /// Pause between two checks for changes made elsewhere, in seconds.
     pub poll_interval: u64,
+    /// How long something stays after it was replaced, in seconds. Where another
+    /// program carries the files, they may arrive in any order.
+    pub settle: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +79,12 @@ pub trait Remote: Send + Sync {
 
     /// Deletes objects. One that is already gone is not an error.
     async fn delete(&self, objects: &[RemoteObject]) -> Result<()>;
+
+    /// Which of these objects have gone on from here, where another program
+    /// carries the files. `None` if nobody does or it can't be told.
+    async fn carried(&self, _objects: &[RemoteObject]) -> Option<Vec<bool>> {
+        None
+    }
 }
 
 /// Object names travel as file names, message captions and mail subjects, so

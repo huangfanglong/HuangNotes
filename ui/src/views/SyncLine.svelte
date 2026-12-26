@@ -3,7 +3,7 @@
   import { library } from '../lib/state/library.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
-  import type { SyncStatus } from '../lib/types';
+  import { foremost, uploading } from '../lib/sync';
   import { ago } from '../lib/time';
   import Icon from '../lib/ui/Icon.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
@@ -18,9 +18,8 @@
     return () => clearInterval(timer);
   });
 
-  /** The one state worth showing when there are several places. */
-  const order: SyncStatus['state'][] = ['attention', 'syncing', 'offline', 'idle', 'paused'];
-  const worst = $derived([...library.remotes].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))[0]);
+  const worst = $derived(foremost(library.remotes));
+  const going = $derived(worst && uploading(worst, now));
 
   const text = $derived.by(() => {
     if (!worst) return 'On this device only';
@@ -33,14 +32,19 @@
       return `${verb} ${progress.done} of ${progress.total}`;
     }
     if (state === 'syncing') return 'Syncing';
-    return syncedAt ? `Synced ${ago(syncedAt, Math.max(now, syncedAt))}` : 'Not synced yet';
+    if (going) return going.text;
+    const synced = worst.uploading ? 'Synced and uploaded' : 'Synced';
+    return syncedAt ? `${synced} ${ago(syncedAt, Math.max(now, syncedAt))}` : 'Not synced yet';
   });
 
+  // The check mark comes when everything is uploaded, so that it is safe to go.
   const icon = $derived(
-    !worst ? 'desktop' : ({ attention: 'warning', offline: 'cloud-slash', paused: 'pause', syncing: 'arrows-clockwise', idle: 'cloud-check' } as const)[worst.state],
+    !worst ? 'desktop' : going ? 'cloud' : ({ attention: 'warning', offline: 'cloud-slash', paused: 'pause', syncing: 'arrows-clockwise', idle: 'cloud-check' } as const)[worst.state],
   );
 
-  const loud = $derived(worst?.state === 'attention' || worst?.state === 'offline' || (worst?.state === 'syncing' && (worst.progress?.total ?? 0) > 1));
+  const loud = $derived(
+    worst?.state === 'attention' || worst?.state === 'offline' || (worst?.state === 'syncing' && (worst.progress?.total ?? 0) > 1) || going?.long,
+  );
   const does = $derived(worst?.message ?? (worst ? 'Sync now' : 'Set up sync with your other devices'));
 
   function press() {
