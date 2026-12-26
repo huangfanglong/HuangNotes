@@ -1,4 +1,5 @@
 /** Times the way people say them. */
+import { plural } from './words';
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -19,6 +20,12 @@ export function dayOf(ms: number, now = Date.now()): string {
   const days = Math.round((start(now) - start(ms)) / 86_400_000);
   if (days < 2) return relative.format(-days, 'day');
   return (new Date(ms).getFullYear() === new Date(now).getFullYear() ? day : full).format(ms);
+}
+
+/** How long something stays until its time is up. */
+export function left(until: number, now = Date.now()): string | null {
+  const days = Math.ceil((until - now) / 86_400_000);
+  return days > 0 ? `${plural(days, 'day')} left` : null;
 }
 
 export function clockTime(ms: number): string {

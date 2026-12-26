@@ -73,7 +73,7 @@ impl Write<'_> {
                 .prepare_cached(
                     "SELECT EXISTS(SELECT 1 FROM pack_items i JOIN objects o ON o.id = i.pack JOIN objects p ON p.id = ?3
                        WHERE i.entity = ?1 AND i.key = ?2 AND i.pack <> ?3 AND i.live = 1
-                         AND o.remote = p.remote AND o.done = 1 AND (o.written, o.name) > (p.written, p.name))",
+                         AND o.remote = p.remote AND o.done < 2 AND (o.written, o.name) > (p.written, p.name))",
                 )?
                 .query_row(params![entity.name(), key, pack], |r| r.get::<_, bool>(0))?,
         };

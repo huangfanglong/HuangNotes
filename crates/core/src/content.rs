@@ -34,6 +34,7 @@ pub(crate) struct Body {
     pub sealed: bool,
     pub hash: String,
     pub versions: Versions,
+    /// Made of what two devices wrote, not written like this by anyone.
     pub merged: bool,
     pub clock: String,
 }
@@ -47,10 +48,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Value> {
     // gigabytes.
     const LIMIT: u64 = 256 << 20;
     let mut text = String::new();
-    std::io::Read::read_to_string(
-        &mut std::io::Read::take(zstd::stream::read::Decoder::new(bytes)?, LIMIT),
-        &mut text,
-    )?;
+    zstd::stream::read::Decoder::new(bytes)
+        .and_then(|unpacked| std::io::Read::read_to_string(&mut std::io::Read::take(unpacked, LIMIT), &mut text))
+        .map_err(|e| Error::Damaged(e.to_string()))?;
     Ok(serde_json::from_str(&text)?)
 }
 

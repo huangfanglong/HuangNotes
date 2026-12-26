@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -62,6 +62,7 @@ struct Worker {
     telegram: Mutex<Option<TelegramClient>>,
     limits: Mutex<Option<Limits>>,
     underway: Mutex<Option<Underway>>,
+    reach: Mutex<Reach>,
     /// First and latest local change that hasn't been sent.
     changed: Mutex<Option<(Instant, Instant)>>,
     nudge: Notify,
@@ -109,6 +110,36 @@ fn in_onedrive(path: impl Into<PathBuf>) -> FolderRemote {
     FolderRemote::carried(path, Carrier { name: "OneDrive".into(), uploaded: cloud::uploaded })
 }
 
+/// How long a place has been in reach, by the clock of the computer. That one also
+/// counts while it sleeps.
+#[derive(Clone, Copy, Default)]
+struct Reach {
+    since: i64,
+    /// The last time everything there was read. 0 while it is out of reach.
+    synced: i64,
+}
+
+impl Reach {
+    const MINUTE: i64 = 60_000;
+
+    fn synced(&mut self, now: i64) {
+        // What happened during a longer break may still be on its way here.
+        if self.synced == 0 || now < self.since || now - self.synced > 30 * Self::MINUTE {
+            self.since = now;
+        }
+        self.synced = now;
+    }
+
+    /// OneDrive and its like need a few minutes to bring what is new.
+    fn is_steady(&self, now: i64) -> bool {
+        self.synced - self.since >= 10 * Self::MINUTE && now - self.synced <= 30 * Self::MINUTE
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
 /// Writing pauses this long before changes go out, so that a paragraph travels
 /// once and not word by word.
 const QUIET: Duration = Duration::from_secs(8);
@@ -150,6 +181,7 @@ impl SyncManager {
             telegram: Mutex::new(telegram),
             limits: Mutex::new(None),
             underway: Mutex::new(None),
+            reach: Mutex::default(),
             changed: Mutex::new(None),
             nudge: Notify::new(),
             now: AtomicBool::new(false),
@@ -189,6 +221,7 @@ impl SyncManager {
         let mut failures = 0u32;
         while !worker.stopped.load(Ordering::Relaxed) {
             if worker.state.lock().0 == State::Paused {
+                *worker.reach.lock() = Reach::default();
                 worker.finished.notify_waiters();
                 worker.nudge.notified().await;
                 continue;
@@ -206,8 +239,10 @@ impl SyncManager {
                     self.look(&worker).await;
                     if worker.kind == "onedrive" && !onedrive::is_running() {
                         // Everything is in its folder, but it goes no further.
+                        *worker.reach.lock() = Reach::default();
                         self.set_state(&worker, State::Offline, Some(onedrive::NOT_RUNNING.into()));
                     } else {
+                        worker.reach.lock().synced(now_ms());
                         self.set_state(&worker, State::Idle, None);
                     }
                     let Outcome { conflicts, recovered, rescued, .. } = outcome;
@@ -218,6 +253,7 @@ impl SyncManager {
                 }
                 Err(e) => {
                     failures += 1;
+                    *worker.reach.lock() = Reach::default();
                     // Whatever broke, start from a fresh connection.
                     *worker.remote.lock().await = None;
                     let calm = matches!(e.code, "offline" | "wait");
@@ -385,6 +421,13 @@ impl SyncManager {
             *worker.config.lock() = config;
         }
         Ok(())
+    }
+
+    /// Whether nothing that other devices did should be unknown here, because all
+    /// places have been in reach for a while.
+    pub fn is_steady(&self) -> bool {
+        let now = now_ms();
+        self.workers.lock().values().all(|worker| worker.reach.lock().is_steady(now))
     }
 
     fn set_state(&self, worker: &Worker, state: State, message: Option<String>) {
@@ -707,4 +750,36 @@ fn signed(result: SignIn) -> Value {
 
 fn secret(id: i64, name: &str) -> String {
     format!("remote:{id}:{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_is_steady_once_it_was_in_reach_for_a_while() {
+        const MINUTE: i64 = Reach::MINUTE;
+        let start = 1_800_000_000_000;
+        let mut reach = Reach::default();
+        assert!(!reach.is_steady(start));
+        for minute in 0..10 {
+            reach.synced(start + minute * MINUTE);
+            assert!(!reach.is_steady(start + minute * MINUTE));
+        }
+        reach.synced(start + 10 * MINUTE);
+        assert!(reach.is_steady(start + 11 * MINUTE));
+        // The computer slept.
+        let morning = start + 600 * MINUTE;
+        assert!(!reach.is_steady(morning));
+        reach.synced(morning);
+        assert!(!reach.is_steady(morning));
+        reach.synced(morning + 12 * MINUTE);
+        assert!(reach.is_steady(morning + 12 * MINUTE));
+        // Its date is put right by a day.
+        let back = morning - 1440 * MINUTE;
+        reach.synced(back);
+        assert!(!reach.is_steady(back));
+        reach.synced(back + 10 * MINUTE);
+        assert!(reach.is_steady(back + 10 * MINUTE));
+    }
 }

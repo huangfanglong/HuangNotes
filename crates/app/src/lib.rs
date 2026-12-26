@@ -128,12 +128,15 @@ impl App {
         });
     }
 
-    /// Daily backups, clearing files that nothing shows any more, and locking
-    /// protected notes after a while without use.
+    /// Daily backups, clearing the trash and files that nothing shows any more,
+    /// and locking protected notes after a while without use.
     fn keep_house(self: &Arc<Self>) {
         let app = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut minutes = 0u64;
+            // Not right after the start: whoever comes back after a while can still
+            // take something out.
+            let mut trash_in = 3 * 10;
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 let Some(app) = app.upgrade() else { return };
@@ -161,6 +164,18 @@ impl App {
                     }
                 }
                 minutes += 1;
+                trash_in -= 1;
+                // It waits as long as another device may have taken something out
+                // without this one knowing.
+                if trash_in <= 0 && app.sync.is_steady() {
+                    let lib = app.lib.clone();
+                    match tokio::task::spawn_blocking(move || lib.clear_trash()).await {
+                        Ok(Ok(gone)) if gone > 0 => tracing::info!("{gone} notes have left the trash"),
+                        Ok(Err(e)) => tracing::warn!("clearing the trash failed: {e}"),
+                        _ => {}
+                    }
+                    trash_in = 3 * 60;
+                }
             }
         });
     }

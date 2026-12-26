@@ -43,7 +43,7 @@
     <h2>Backups</h2>
     <p class="prose">
       Once a day a copy of all notes and their history goes to the backups folder inside the library folder. Pictures and videos aren't
-      copied: HuangNotes never changes or deletes one on its own.
+      copied, but those that no note shows any more stay in the library folder for another 30 days.
     </p>
     <Field label="Daily copies to keep">
       <select

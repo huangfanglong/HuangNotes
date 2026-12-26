@@ -12,7 +12,7 @@ use crate::crypto::Keyring;
 use crate::error::{Error, Result};
 use crate::ids::{new_id, now_ms};
 use crate::library::{Entity, Library, Place, Write, exists};
-use crate::order;
+use crate::{order, trash};
 
 /// A line in the tree.
 #[derive(Clone, Debug, Serialize)]
@@ -66,6 +66,9 @@ pub struct Note {
     pub protected: bool,
     pub locked: bool,
     pub trashed: bool,
+    /// When it leaves the trash by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goes_at: Option<i64>,
     /// For each place, the notes above it from the top down.
     pub places: Vec<Vec<Crumb>>,
     pub content: Option<Value>,
@@ -102,6 +105,8 @@ pub struct Trashed {
     pub kind: String,
     pub locked: bool,
     pub trashed_at: i64,
+    /// When it is deleted for good.
+    pub goes_at: i64,
     pub inside: u32,
     pub words: u32,
 }
@@ -258,11 +263,12 @@ impl Library {
         let key = key.as_ref();
         let mut note = db
             .prepare_cached(
-                "SELECT kind, title, sealed_title, meta, created_at, edited_at, words, chars, protected, trashed_at
-                 FROM notes WHERE id = ? AND purged = 0",
+                "SELECT kind, title, sealed_title, meta, created_at, edited_at, words, chars, protected, trashed_at,
+                   state_clock FROM notes WHERE id = ? AND purged = 0",
             )?
             .query_row([id], |r| {
                 let (title, locked) = open_title(key, id, r.get(1)?, r.get(2)?);
+                let (trashed_at, stamp): (Option<i64>, String) = (r.get(9)?, r.get(10)?);
                 Ok(Note {
                     id: id.to_owned(),
                     kind: r.get(0)?,
@@ -274,7 +280,8 @@ impl Library {
                     chars: r.get(7)?,
                     protected: r.get(8)?,
                     locked,
-                    trashed: r.get::<_, Option<i64>>(9)?.is_some(),
+                    trashed: trashed_at.is_some(),
+                    goes_at: trashed_at.map(|at| trash::goes_at(at, &stamp)),
                     places: Vec::new(),
                     content: None,
                     hash: None,
@@ -359,7 +366,7 @@ impl Library {
     pub fn trash(&self) -> Result<Vec<Trashed>> {
         let (db, key) = (self.read()?, self.key());
         let mut query = db.prepare_cached(
-            "SELECT n.id, n.title, n.sealed_title, n.kind, n.trashed_at,
+            "SELECT n.id, n.title, n.sealed_title, n.kind, n.trashed_at, n.state_clock,
                (SELECT COUNT(*) FROM notes i WHERE i.trash_root = n.id AND i.trashed_at IS NOT NULL AND i.purged = 0) - 1,
                (SELECT SUM(words) FROM notes i WHERE i.trash_root = n.id AND i.trashed_at IS NOT NULL AND i.purged = 0)
              FROM notes n WHERE n.trashed_at IS NOT NULL AND n.purged = 0 AND n.trash_root = n.id
@@ -368,32 +375,30 @@ impl Library {
         let rows = query.query_map([], |r| {
             let id: String = r.get(0)?;
             let (title, locked) = open_title(key.as_ref(), &id, r.get(1)?, r.get(2)?);
+            let (trashed_at, stamp): (i64, String) = (r.get(4)?, r.get(5)?);
             Ok(Trashed {
                 title,
                 locked,
                 kind: r.get(3)?,
-                trashed_at: r.get(4)?,
-                inside: r.get(5)?,
-                words: r.get(6)?,
+                trashed_at: trash::since(trashed_at, &stamp, now_ms()),
+                goes_at: trash::goes_at(trashed_at, &stamp),
+                inside: r.get(6)?,
+                words: r.get(7)?,
                 id,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Takes a note and what went with it back out of the trash.
+    /// Takes a note back out of the trash, with what went there along with it and
+    /// everything inside it.
     pub fn restore(&self, id: &str) -> Result<()> {
         self.write(|w| w.restore(id))
     }
 
     /// Deletes a note in the trash for good, on every device.
     pub fn purge(&self, id: &str) -> Result<()> {
-        self.write(|w| {
-            for note in trash_group(&w.tx, id)? {
-                w.purge(&note)?;
-            }
-            Ok(())
-        })
+        self.write(|w| w.purge(&trash_group(&w.tx, id)?))
     }
 
     pub fn empty_trash(&self) -> Result<()> {
@@ -402,10 +407,7 @@ impl Library {
                 w.tx.prepare("SELECT id FROM notes WHERE trashed_at IS NOT NULL AND purged = 0")?
                     .query_map([], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
-            for note in all {
-                w.purge(&note)?;
-            }
-            Ok(())
+            w.purge(&all)
         })
     }
 
@@ -435,9 +437,9 @@ impl Library {
     }
 }
 
-fn trash_group(db: &Connection, root: &str) -> Result<Vec<String>> {
+pub(crate) fn trash_group(db: &Connection, root: &str) -> Result<Vec<String>> {
     Ok(db
-        .prepare("SELECT id FROM notes WHERE trash_root = ? AND trashed_at IS NOT NULL AND purged = 0")?
+        .prepare_cached("SELECT id FROM notes WHERE trash_root = ? AND trashed_at IS NOT NULL AND purged = 0")?
         .query_map([root], |r| r.get(0))?
         .collect::<Result<_, _>>()?)
 }
@@ -569,7 +571,7 @@ impl Write<'_> {
         self.put_branch(parent, id, &pos)
     }
 
-    fn put_branch(&self, parent: &str, id: &str, pos: &str) -> Result<()> {
+    pub fn put_branch(&self, parent: &str, id: &str, pos: &str) -> Result<()> {
         self.tx
             .prepare_cached(
                 "INSERT INTO branches VALUES (?, ?, ?, 0, ?)
@@ -674,29 +676,31 @@ impl Write<'_> {
             self.changed_note(note);
             self.mark(Entity::Note, note)?;
         }
+        self.note_places(&order)?;
         Ok(order.len() - 1)
     }
 
     pub fn restore(&self, id: &str) -> Result<()> {
+        // One that only went along goes to where all of it was.
         let parent: Option<String> = self
             .tx
             .query_row(
-                "SELECT trash_parent FROM notes WHERE id = ? AND trashed_at IS NOT NULL AND purged = 0",
+                "SELECT COALESCE(n.trash_parent, r.trash_parent) FROM notes n LEFT JOIN notes r ON r.id = n.trash_root
+                 WHERE n.id = ? AND n.trashed_at IS NOT NULL AND n.purged = 0",
                 [id],
                 |r| r.get(0),
             )
             .optional()?
             .ok_or(Error::NoSuchNote)?;
         let clock = self.stamp();
-        for note in trash_group(&self.tx, id)? {
-            self.tx.execute(
-                "UPDATE notes SET trashed_at = NULL, trash_root = NULL, trash_parent = NULL, state_clock = ? WHERE id = ?",
-                params![clock, note],
-            )?;
-            self.index(&note)?;
-            self.changed_note(&note);
-            self.mark(Entity::Note, &note)?;
+        let mut back = trash_group(&self.tx, id)?;
+        if !back.iter().any(|note| note == id) {
+            back.push(id.to_owned());
         }
+        for note in &back {
+            self.untrash(note, &clock)?;
+        }
+        self.bring_back(back)?;
         let home = parent.filter(|p| is_live(&self.tx, p).unwrap_or(false));
         if let Some(home) = &home {
             let pos: Option<String> = self
@@ -712,17 +716,65 @@ impl Write<'_> {
         self.place(id, home.as_deref().unwrap_or(ROOT), &Place::Last)
     }
 
-    /// Erases a note, its history and its links. That is final, on every
-    /// device. An empty row stays behind to tell the others.
-    pub fn purge(&self, id: &str) -> Result<()> {
-        self.tx.execute(
-            "UPDATE notes SET purged = 1, state_clock = ?1,
-               seen = COALESCE((SELECT versions FROM contents WHERE note_id = ?2), '{}') WHERE id = ?2",
-            params![self.stamp(), id],
-        )?;
+    /// Takes a single note out of the trash. Its places are as they were.
+    pub fn untrash(&self, id: &str, clock: &str) -> Result<()> {
+        self.tx
+            .prepare_cached(
+                "UPDATE notes SET trashed_at = NULL, trash_root = NULL, trash_parent = NULL, places = NULL, state_clock = ?
+                 WHERE id = ?",
+            )?
+            .execute(params![clock, id])?;
+        self.index(id)?;
+        self.changed_note(id);
+        let mut places = self.tx.prepare_cached("SELECT parent_id FROM branches WHERE note_id = ? AND deleted = 0")?;
+        for parent in places.query_map([id], |r| r.get::<_, String>(0))? {
+            self.changed_children(&parent?);
+        }
+        self.mark(Entity::Note, id)
+    }
+
+    /// Erases notes, their history and their links. That is final, on every
+    /// device. Empty rows stay behind to tell the others.
+    pub fn purge(&self, notes: &[String]) -> Result<()> {
+        self.note_places(notes)?;
+        let clock = self.stamp();
+        for id in notes {
+            self.tx.prepare_cached("UPDATE notes SET state_clock = ? WHERE id = ?")?.execute(params![clock, id])?;
+            self.expire(id)?;
+        }
+        Ok(())
+    }
+
+    /// The same for a note whose time in the trash is up. Nobody decided that now,
+    /// so it keeps the stamp of when it was thrown away, and a device where it was
+    /// taken out since then can tell.
+    pub fn expire(&self, id: &str) -> Result<()> {
+        self.tx
+            .prepare_cached(
+                "UPDATE notes SET purged = 1, seen = COALESCE((SELECT versions FROM contents WHERE note_id = ?1), '{}')
+                 WHERE id = ?1",
+            )?
+            .execute([id])?;
         self.erase(id, now_ms())?;
         self.changed_note(id);
         self.mark(Entity::Note, id)
+    }
+
+    /// Writes down which places notes in the trash have, as far as this device
+    /// knows. If another one has moved them elsewhere, they are still needed. Where
+    /// a note was thrown away it isn't, whatever is done there: `~` is later than
+    /// any stamp.
+    pub fn note_places(&self, notes: &[String]) -> Result<()> {
+        let mut note = self.tx.prepare_cached(
+            "UPDATE notes SET places = '/' || (
+               SELECT COALESCE(group_concat(parent_id || ' ' || IIF(parent_id IS notes.trash_parent, '~', clock), '/'), '')
+               FROM branches WHERE note_id = ?1)
+             WHERE id = ?1",
+        )?;
+        for id in notes {
+            note.execute([id])?;
+        }
+        Ok(())
     }
 
     /// Removes everything a purged note owned on this device. What remotes hold
@@ -757,6 +809,14 @@ impl Write<'_> {
 
 pub(crate) fn is_live(db: &Connection, id: &str) -> Result<bool> {
     Ok(db.prepare_cached(&format!("SELECT 1 FROM notes n WHERE n.id = ? AND {LIVE}"))?.exists([id])?)
+}
+
+/// Whether a place, or a later state of it, is among those written down when a
+/// note was thrown away. Older versions wrote down none.
+pub(crate) fn knew_place(places: Option<&str>, parent: &str, clock: &str) -> bool {
+    places.is_none_or(|all| {
+        all.split('/').filter_map(|place| place.split_once(' ')).any(|(id, known)| id == parent && known >= clock)
+    })
 }
 
 /// How a branch is named in the sync history.
@@ -851,6 +911,32 @@ mod tests {
         assert_eq!(lib.titles(&part), ["Scene", "Shared", "Twice"]);
         assert!(!lib.note(&scene).unwrap().trashed);
         assert!(lib.trash().unwrap().is_empty());
+    }
+
+    #[test]
+    fn restore_brings_back_everything_inside() {
+        let lib = library();
+        let shelf = lib.add(ROOT, "Shelf");
+        let (one, two) = (lib.add(&shelf, "One"), lib.add(ROOT, "Two"));
+        let shared = lib.add(&one, "Shared");
+        let below = lib.add(&shared, "Below");
+        lib.place(&shared, &two, &Place::Last).unwrap();
+        // It stays when the first folder goes, and goes along with the second.
+        lib.remove(&two, ROOT).unwrap();
+        lib.remove(&one, &shelf).unwrap();
+        lib.restore(&two).unwrap();
+        assert_eq!(lib.titles(&two), ["Shared"]);
+        assert_eq!(lib.titles(&shared), ["Below"]);
+        assert_eq!(lib.trash().unwrap()[0].inside, 0);
+
+        // Taken out by itself, a note goes to where its folder was.
+        lib.remove(&two, ROOT).unwrap();
+        lib.restore(&below).unwrap();
+        assert_eq!(lib.titles(ROOT), ["Shelf", "Below"]);
+        assert!(!lib.note(&below).unwrap().trashed && lib.note(&shared).unwrap().trashed);
+        lib.restore(&one).unwrap();
+        assert_eq!(lib.titles(&shelf), ["One"]);
+        assert_eq!(lib.titles(&one), ["Shared"]);
     }
 
     #[test]

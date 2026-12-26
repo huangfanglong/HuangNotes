@@ -8,6 +8,7 @@
   import type { NoteSession } from '../lib/state/session.svelte';
   import { attempt } from '../lib/state/toasts.svelte';
   import { workspace, type Pane } from '../lib/state/workspace.svelte';
+  import { left } from '../lib/time';
   import type { DocNode, Kind } from '../lib/types';
   import Button from '../lib/ui/Button.svelte';
   import { ask } from '../lib/ui/dialogs.svelte';
@@ -36,6 +37,7 @@
 
   const note = $derived(session.note);
   const kind = $derived(note?.kind);
+  const staying = $derived(note?.goesAt ? left(note.goesAt) : null);
   const onedit = (read: () => DocNode) => session.edit(read);
 
   function focusTitle(field: HTMLTextAreaElement) {
@@ -113,7 +115,7 @@
 {:else}
   {#if note.trashed}
     <div class="notice">
-      <span>This note is in the trash.</span>
+      <span>This note is in the trash{staying ? `, ${staying}` : ''}.</span>
       <Button onclick={() => attempt(() => call('trash.restore', { id: note.id }))}>Take it out</Button>
     </div>
   {/if}

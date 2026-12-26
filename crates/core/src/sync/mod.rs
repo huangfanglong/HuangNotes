@@ -23,7 +23,7 @@ use crate::error::{Error, Result};
 use crate::files::FileInfo;
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library};
-use records::{Applied, Record, Worth};
+use records::{Applied, Record, Rival, Worth};
 pub use vault::{Header, Vault, attach, change_passphrase, libraries};
 
 /// A place the library syncs with.
@@ -322,6 +322,7 @@ impl Session<'_> {
             let packs = self.todo().await?;
             let total = packs.len() as u32;
             let mut missing = false;
+            let mut rivals = Vec::new();
             let mut bodies = stream::iter(packs)
                 .map(|object| async move {
                     let body = match self.remote.get(&object).await {
@@ -340,6 +341,7 @@ impl Session<'_> {
                         check.extend(applied.check);
                         out.conflicts.extend(applied.conflicts);
                         out.rescued.extend(applied.rescued);
+                        rivals.extend(applied.rivals);
                     }
                     None => {
                         missing = true;
@@ -349,6 +351,9 @@ impl Session<'_> {
                 done += 1;
                 (self.report)(Progress { step: Step::Receiving, done, total });
             }
+            let applied = self.settle_rivals(rivals).await?;
+            check.extend(applied.check);
+            out.conflicts.extend(applied.conflicts);
             if !missing {
                 break;
             }
@@ -361,6 +366,41 @@ impl Session<'_> {
         out.conflicts.sort();
         out.conflicts.dedup();
         Ok(())
+    }
+
+    /// Brings texts together that were changed apart. Only now is it clear which of
+    /// them are the latest: usually one contains the others, because another device
+    /// did this long ago.
+    async fn settle_rivals(&self, mut rivals: Vec<Rival>) -> Result<Applied> {
+        if rivals.is_empty() {
+            return Ok(Applied::default());
+        }
+        let (lib, id) = (self.lib.clone(), self.id);
+        blocking(move || {
+            rivals.sort_by_key(|rival| std::cmp::Reverse(rival.edits));
+            let mut applied = Applied::default();
+            for Rival { pack, record, .. } in &rivals {
+                let done = lib.write_from(Some(id), |w| {
+                    if let Some((entity, key, worth)) = w.apply(record, &mut applied)? {
+                        w.hold(id, *pack, entity, &key, record.1.len(), worth)?;
+                    }
+                    w.check_text(*pack, now_ms() + records::LATER)
+                });
+                match done {
+                    // One broken text must not stop all others for ever.
+                    Err(Error::Damaged(why)) => tracing::warn!("skipping a text: {why}"),
+                    done => done?,
+                }
+            }
+            lib.maintain(|db| {
+                let mut done = db.prepare("UPDATE objects SET done = 1 WHERE id = ?")?;
+                for rival in &rivals {
+                    done.execute([rival.pack])?;
+                }
+                Ok(applied)
+            })
+        })
+        .await
     }
 
     async fn apply(&self, object: RemoteObject, body: Vec<u8>, out: &mut Outcome) -> Result<Applied> {
@@ -385,10 +425,28 @@ impl Session<'_> {
                 if pack.at > last_written(&w.tx)? {
                     set_kv(&w.tx, WRITTEN, &pack.at.to_string())?;
                 }
-                for record in &pack.records {
-                    if let Some((entity, key, worth)) = w.apply(record, &mut applied)? {
+                let mut merge = |record: &Record| -> Result<()> {
+                    if let Some(edits) = w.edits_apart(record)? {
+                        let record = Record(record.0.clone(), record.1.clone());
+                        applied.rivals.push(Rival { pack: from, record, edits });
+                    } else if let Some((entity, key, worth)) = w.apply(record, &mut applied)? {
                         w.hold(id, from, entity, &key, record.1.len(), worth)?;
                     }
+                    Ok(())
+                };
+                let mut ends = Vec::new();
+                for record in &pack.records {
+                    match records::ended(record) {
+                        Some(note) => ends.push((note, record)),
+                        None => merge(record)?,
+                    }
+                }
+                for record in w.outermost_first(ends)? {
+                    merge(record)?;
+                }
+                if !applied.rivals.is_empty() {
+                    // Should this end before they are settled, it is read again.
+                    w.tx.execute("UPDATE objects SET done = 0 WHERE id = ?", [from])?;
                 }
                 w.check_text(from, now_ms() + records::LATER)?;
                 Ok((applied, pack.records.len() as u32))

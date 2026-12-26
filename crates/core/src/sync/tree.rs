@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 
 use crate::ROOT;
 use crate::error::Result;
-use crate::library::{Entity, Place, Write};
+use crate::library::{Place, Write};
 use crate::notes::{first_parent, is_live};
 
 impl Write<'_> {
@@ -26,21 +26,18 @@ impl Write<'_> {
                 .optional()?;
             let Some((true, edited_later, root)) = row else {
                 todo.extend(self.live_children(id)?);
+                todo.extend(self.bring_back(vec![id.clone()])?);
                 continue;
             };
-            if !edited_later {
+            let placed = self.is_placed(id)?;
+            if !placed && !edited_later {
                 todo.extend(self.live_children(id)?);
-            } else if root.as_deref() == Some(id) {
+            } else if !placed && root.as_deref() == Some(id) {
                 // Written in after another device threw it away: writing wins.
                 self.restore(id)?;
             } else {
-                self.tx.execute(
-                    "UPDATE notes SET trashed_at = NULL, trash_root = NULL, trash_parent = NULL, state_clock = ? WHERE id = ?",
-                    params![self.stamp(), id],
-                )?;
-                self.index(id)?;
-                self.changed_note(id);
-                self.mark(Entity::Note, id)?;
+                self.untrash(id, &self.stamp())?;
+                todo.extend(self.bring_back(vec![id.clone()])?);
             }
         }
         for id in &todo {

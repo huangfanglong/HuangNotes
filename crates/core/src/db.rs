@@ -61,6 +61,8 @@ CREATE TABLE underway (
 ) WITHOUT ROWID;
 ";
 
+const PLACES: &str = "ALTER TABLE notes ADD COLUMN places TEXT;";
+
 const SCHEMA: &str = "
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 
@@ -77,6 +79,7 @@ CREATE TABLE notes (
   trashed_at INTEGER,
   trash_root TEXT,                       -- the note that was thrown away and took this one along
   trash_parent TEXT,                     -- where it goes back to
+  places TEXT,                           -- once thrown away, all places it was known to have: /id clock/id clock
   purged INTEGER NOT NULL DEFAULT 0,     -- gone for good; the row stays so that other devices learn of it
   seen TEXT,                             -- once purged, the edits that the device knew of which did it
   state_clock TEXT NOT NULL,             -- for protected, trashed_at, trash_* and purged
@@ -209,7 +212,7 @@ CREATE TABLE dirty (
 CREATE TABLE sent_files (remote INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (remote, hash)) WITHOUT ROWID;
 ";
 
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 /// From format 1, which knew the contents of small packs only. The large ones
 /// are read once more to learn what is in them.
@@ -231,6 +234,7 @@ ALTER TABLE files ADD COLUMN unused_since INTEGER;
 ALTER TABLE notes ADD COLUMN seen TEXT;
 ALTER TABLE remotes ADD COLUMN listed_at INTEGER;
 {UNDERWAY}
+{PLACES}
 ";
 
 fn tune(db: &Connection) -> Result<()> {
@@ -248,7 +252,7 @@ pub(crate) fn open_writer(path: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = FAST;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let build = |sql: &str| {
-        let sql = sql.replace("{OBJECTS}", OBJECTS).replace("{UNDERWAY}", UNDERWAY);
+        let sql = sql.replace("{OBJECTS}", OBJECTS).replace("{UNDERWAY}", UNDERWAY).replace("{PLACES}", PLACES);
         let done = db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {VERSION}; COMMIT;"));
         if done.is_err() {
             let _ = db.execute_batch("ROLLBACK");
@@ -258,7 +262,8 @@ pub(crate) fn open_writer(path: &Path) -> Result<Connection> {
     match version {
         0 => build(SCHEMA)?,
         1 => build(FROM_1)?,
-        2 => build(UNDERWAY)?,
+        2 => build("{UNDERWAY} {PLACES}")?,
+        3 => build(PLACES)?,
         VERSION => {}
         newer => {
             return Err(Error::invalid(format!(

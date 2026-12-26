@@ -67,6 +67,18 @@ impl<R: Remote + Clone> Device<R> {
     }
 }
 
+fn assert_same(one: &BTreeMap<String, String>, other: &BTreeMap<String, String>, what: &str) {
+    let differ = |a: &BTreeMap<String, String>, b: &BTreeMap<String, String>| -> Vec<String> {
+        a.iter().filter(|(k, v)| b.get(*k) != Some(v)).map(|(k, v)| format!("{k} = {v}")).collect()
+    };
+    assert!(
+        one == other,
+        "{what}\nonly in one: {:#?}\nonly in the other: {:#?}",
+        differ(one, other),
+        differ(other, one)
+    );
+}
+
 /// Two devices with one synced library.
 async fn pair() -> (Device, Device) {
     let remote = MemoryRemote::new();
@@ -161,7 +173,22 @@ async fn both_sides_already_sent_still_merges() {
     assert_eq!(a.text(&id), "First, from A.\nSecond, from B.");
 }
 
-fn session(device: &Device) -> Session<'_> {
+/// Changes the same note on two devices and has both send it before either has
+/// received. Something else in the same packs is of use for longer, so the old
+/// versions stay on the remote.
+async fn change_apart<R: Remote + Clone>(a: &Device<R>, b: &Device<R>, id: &str) {
+    a.write(id, &["He walked to the harbour.", "It rained.", "The end."]);
+    b.write(id, &["He ran to the harbour.", "It poured.", "The end."]);
+    for (device, title) in [(a, "From one"), (b, "From the other")] {
+        device.add_text(ROOT, title, &[&"Something that stays. ".repeat(20)]);
+        session(device).send(&mut Outcome::default()).await.unwrap();
+    }
+}
+
+const TOGETHER: &str = "He walked to the harbour.\nIt poured.\nThe end.";
+const LATER: [&str; 3] = ["He walked slowly to the old harbour.", "It poured all night.", "The very end."];
+
+fn session<R: Remote + Clone>(device: &Device<R>) -> Session<'_> {
     Session {
         lib: device.lib.lib.clone(),
         id: device.id,
@@ -211,6 +238,23 @@ async fn writing_beats_an_earlier_deletion() {
     settle(&[&a, &b]).await;
     assert!(b.trash().unwrap().is_empty());
     assert!(matches!(b.note(&id), Err(Error::NoSuchNote)));
+}
+
+#[tokio::test]
+async fn a_folder_written_in_comes_back_with_what_is_inside() {
+    let (a, b) = pair().await;
+    let shelf = a.add(ROOT, "Shelf");
+    let folder = a.add_text(&shelf, "Folder", &["Text."]);
+    let inside = a.add(&folder, "Inside");
+    a.add(&inside, "Deeper");
+    a.add(&shelf, "Beside");
+    settle(&[&a, &b]).await;
+    a.remove(&shelf, ROOT).unwrap();
+    b.write(&folder, &["Text.", "More text."]);
+    settle(&[&a, &b]).await;
+    assert_eq!(a.titles(ROOT), ["Folder"]);
+    assert_eq!((a.titles(&folder), a.titles(&inside)), (vec!["Inside".to_owned()], vec!["Deeper".to_owned()]));
+    assert_eq!(a.trash().unwrap()[0].inside, 1);
 }
 
 #[tokio::test]
@@ -441,6 +485,22 @@ async fn a_changed_passphrase_opens_the_same_library() {
     attach(&c, &a.remote, "memory", &json!({}), "a new passphrase", false).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_broken_text_stops_nothing_else() {
+    let (a, b) = pair().await;
+    let [broken, fine] = ["Broken", "Fine"].map(|title| a.add_text(ROOT, title, &["One."]));
+    settle(&[&a, &b]).await;
+    a.write(&broken, &["From A."]);
+    b.write(&broken, &["From B."]);
+    b.write(&fine, &["One.", "Two."]);
+    b.lib.maintain(|db| Ok(db.execute("UPDATE contents SET body = x'00' WHERE note_id = ?", [&broken])?)).unwrap();
+    b.sync().await;
+    a.sync().await;
+    assert_eq!((a.text(&broken).as_str(), a.text(&fine).as_str()), ("From A.", "One.\nTwo."));
+    a.write(&fine, &["Three."]);
+    assert_eq!(a.sync().await.received, 0, "it isn't read again and again");
+}
+
 /// Numbers below `n` that look random but are the same in every run.
 fn dice(seed: u64) -> impl FnMut(usize) -> usize {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -452,21 +512,37 @@ fn dice(seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
-/// Devices do random things, offline for random stretches. In the end all of
-/// them must show the same library, and no sentence may be lost.
+/// More of them on demand: SEEDS=1-50 cargo test any_mix
+fn seeds(usual: &str) -> std::ops::RangeInclusive<u64> {
+    let seeds = std::env::var("SEEDS").unwrap_or(usual.into());
+    let (first, last) = seeds.split_once('-').expect("SEEDS=first-last");
+    first.parse().unwrap()..=last.parse().unwrap()
+}
+
 #[tokio::test]
 async fn any_mix_of_edits_converges() {
-    for seed in 1..=6u64 {
+    edit_apart(3, seeds("1-6")).await;
+}
+
+#[tokio::test]
+async fn any_mix_of_edits_on_two_devices_keeps_every_line_in_the_text() {
+    edit_apart(2, seeds("1-6")).await;
+}
+
+/// Devices do random things, offline for random stretches. In the end all of
+/// them must show the same library, and no sentence may be lost.
+async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
+    for seed in seeds {
         let mut random = dice(seed);
         let remote = MemoryRemote::new();
         let mut devices = vec![Device::connect(library(), &remote, true).await];
         devices[0].sync().await;
-        for _ in 0..2 {
+        for _ in 1..count {
             devices.push(Device::connect(library(), &remote, false).await);
         }
         let mut written = Vec::new();
         for step in 0..160 {
-            let device = &devices[random(3)];
+            let device = &devices[random(count)];
             let notes: Vec<(String, String)> = {
                 let mut out = Vec::new();
                 let mut stack = vec![ROOT.to_owned()];
@@ -519,18 +595,27 @@ async fn any_mix_of_edits_converges() {
         let all: Vec<&Device> = devices.iter().collect();
         settle(&all).await;
 
-        // Every line is in a note, in the trash or in a kept version.
-        let lib = &devices[0];
-        let db = lib.read().unwrap();
-        let mut everything = String::new();
-        for sql in ["SELECT body FROM contents", "SELECT body FROM revisions WHERE deleted = 0"] {
-            for body in db.prepare(sql).unwrap().query_map([], |r| r.get::<_, Vec<u8>>(0)).unwrap() {
-                everything.push_str(&plain(&crate::content::decode(&body.unwrap()).unwrap()));
-                everything.push('\n');
-            }
+        // Every line is in a note, if need be in the trash. Of three devices one may
+        // not know what the others began with. Then a kept version has it.
+        let all = |sql: &str| -> String {
+            let db = devices[0].read().unwrap();
+            let bodies =
+                db.prepare(sql).unwrap().query_map([], |r| r.get::<_, Vec<u8>>(0)).unwrap().collect::<Vec<_>>();
+            bodies.into_iter().map(|b| plain(&crate::content::decode(&b.unwrap()).unwrap()) + "\n").collect()
+        };
+        let (texts, kept) = (all("SELECT body FROM contents"), all("SELECT body FROM revisions WHERE deleted = 0"));
+        for line in &written {
+            assert_eq!(texts.matches(line.as_str()).count().max(1), 1, "seed {seed} has {line} twice");
+            assert!(texts.contains(line) || count > 2 && kept.contains(line), "seed {seed} lost {line}");
         }
-        for line in written {
-            assert!(everything.contains(&line), "seed {seed} lost {line}");
-        }
+
+        // One that comes later changes nothing.
+        let new = Device::connect(library(), &remote, false).await;
+        assert!(new.sync().await.conflicts.is_empty(), "seed {seed}: the new device found a conflict");
+        let view = devices[0].view();
+        assert_same(&view, &new.view(), &format!("seed {seed}: a new device sees something else"));
+        devices.push(new);
+        settle(&devices.iter().collect::<Vec<_>>()).await;
+        assert_same(&view, &devices[0].view(), &format!("seed {seed}: a new device changed something"));
     }
 }

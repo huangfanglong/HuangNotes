@@ -9,13 +9,14 @@ use huangnotes_doc::{
     Book, Imported, ImportedMedia, ImportedSource, MediaFile, MediaSource, docx, epub, html, markdown, plain_import,
     text,
 };
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::NewNote;
 use crate::error::{Error, Result};
 use crate::ids::now_ms;
 use crate::library::{Library, Place};
+use crate::{NewNote, db, trash};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -455,6 +456,8 @@ impl Library {
         let partial = to.with_extension("partial");
         let _ = fs::remove_file(&partial);
         self.read()?.execute("VACUUM INTO ?", [partial.to_string_lossy()])?;
+        // Whoever puts it back may be after a note in its trash.
+        db::delete_kv(&Connection::open(&partial)?, &format!("local:{}", trash::NOTICED))?;
         fs::rename(&partial, to)?;
         Ok(())
     }

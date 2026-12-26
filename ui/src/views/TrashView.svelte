@@ -4,7 +4,7 @@
   import { library } from '../lib/state/library.svelte';
   import { attempt, toasts } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
-  import { ago } from '../lib/time';
+  import { ago, left } from '../lib/time';
   import type { Trashed } from '../lib/types';
   import { confirm } from '../lib/ui/ask.svelte';
   import Button from '../lib/ui/Button.svelte';
@@ -16,6 +16,9 @@
     void library.revision;
     void attempt(() => call<Trashed[]>('trash.list')).then((found) => found && (notes = found));
   });
+
+  // What is overdue waits until it is sure that no other device took it out.
+  const waits = $derived(library.remotes.some((remote) => remote.state !== 'idle' && remote.state !== 'syncing'));
 
   const name = (note: Trashed) => (note.locked ? 'Protected note' : note.title || 'Untitled');
 
@@ -54,8 +57,10 @@
       <h1>Trash</h1>
       {#if notes?.length}<Button onclick={empty}>Empty the trash</Button>{/if}
     </div>
-    {#if notes && !notes.length}
-      <p class="quiet">The trash is empty. Notes you delete stay here until you empty it.</p>
+    {#if notes}
+      <p class="quiet">
+        {notes.length ? '' : 'The trash is empty. '}Notes you delete stay here for 15 days. Then they are deleted for good, on all your devices.
+      </p>
     {/if}
     <ul>
       {#each notes ?? [] as note (note.id)}
@@ -67,6 +72,7 @@
               Deleted {ago(note.trashedAt)}{note.inside ? `, with ${plural(note.inside, 'note')} inside` : ''}{note.words ? `, ${plural(note.words, 'word')}` : ''}
             </span>
           </div>
+          <span class="quiet left">{left(note.goesAt) ?? (waits ? 'Goes after the next sync' : 'Goes soon')}</span>
           <Button onclick={() => restore(note)}>Take it out</Button>
           <Button kind="danger" onclick={() => purge(note)}>Delete for good</Button>
         </li>
@@ -80,6 +86,7 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    container-type: inline-size;
   }
   .trash {
     max-width: 800px;
@@ -91,6 +98,9 @@
     align-items: center;
     justify-content: space-between;
     margin-bottom: 14px;
+  }
+  p {
+    margin-bottom: 8px;
   }
   h1 {
     font-size: var(--t-6);
@@ -109,6 +119,22 @@
   }
   li .quiet {
     font-size: var(--t-2);
+  }
+  .left {
+    margin-right: 6px;
+    white-space: nowrap;
+  }
+  @container (max-width: 560px) {
+    li {
+      flex-wrap: wrap;
+    }
+    li div {
+      flex-basis: calc(100% - 40px);
+    }
+    .left {
+      flex: 1;
+      margin-left: 28px;
+    }
   }
   .name {
     overflow: hidden;

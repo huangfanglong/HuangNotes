@@ -51,6 +51,20 @@ impl Carried {
         true
     }
 
+    /// Everything that is underway to one device arrives.
+    fn carry_to(&self, to: &Self) {
+        let mut all = self.all.lock();
+        let (here, rest) = std::mem::take(&mut all.underway).into_iter().partition(|(t, _, _)| *t == to.me);
+        all.underway = rest;
+        let here: Vec<(usize, String, Option<Vec<u8>>)> = here;
+        for (_, name, body) in here {
+            match body {
+                Some(body) => all.copies[to.me].insert(name, body),
+                None => all.copies[to.me].remove(&name),
+            };
+        }
+    }
+
     fn change(&self, name: &str, body: Option<Vec<u8>>) {
         let mut all = self.all.lock();
         for to in (0..all.copies.len()).filter(|to| *to != self.me) {
@@ -141,18 +155,6 @@ impl<R: Remote + Clone> Device<R> {
         let cover = picture.map_or(Value::Null, |p| p.hash.clone().into());
         self.set_meta(note, json!({ "cover": cover }).as_object().unwrap()).unwrap();
     }
-}
-
-fn assert_same(one: &BTreeMap<String, String>, other: &BTreeMap<String, String>, what: &str) {
-    let differ = |a: &BTreeMap<String, String>, b: &BTreeMap<String, String>| -> Vec<String> {
-        a.iter().filter(|(k, v)| b.get(*k) != Some(v)).map(|(k, v)| format!("{k} = {v}")).collect()
-    };
-    assert!(
-        one == other,
-        "{what}\nonly in one: {:#?}\nonly in the other: {:#?}",
-        differ(one, other),
-        differ(other, one)
-    );
 }
 
 /// All words on a remote, as someone with the key could read them, and the
@@ -393,6 +395,7 @@ async fn a_library_of_the_first_format_is_brought_up_to_date() {
                  CREATE INDEX objects_todo ON objects(remote, name) WHERE done = 0;
                  ALTER TABLE files DROP COLUMN unused_since;
                  ALTER TABLE notes DROP COLUMN seen;
+                 ALTER TABLE notes DROP COLUMN places;
                  ALTER TABLE remotes DROP COLUMN listed_at;
                  PRAGMA user_version = 1;",
             )?)
@@ -411,11 +414,17 @@ async fn a_library_of_the_first_format_is_brought_up_to_date() {
     };
     assert_eq!(tables(&a.lib), tables(&library().lib));
 
-    // The second format lacked one table.
-    a.lib.maintain(|db| Ok(db.execute_batch("DROP TABLE underway; PRAGMA user_version = 2;")?)).unwrap();
-    let Device { lib, remote, id, vault } = a;
-    let a = Device { lib: lib.reopen(), remote, id, vault };
-    assert_eq!(tables(&a.lib), tables(&library().lib));
+    // The formats after it lacked less.
+    let mut a = a;
+    for lacked in [
+        "ALTER TABLE notes DROP COLUMN places; DROP TABLE underway; PRAGMA user_version = 2;",
+        "ALTER TABLE notes DROP COLUMN places; PRAGMA user_version = 3;",
+    ] {
+        a.lib.maintain(|db| Ok(db.execute_batch(lacked)?)).unwrap();
+        let Device { lib, remote, id, vault } = a;
+        a = Device { lib: lib.reopen(), remote, id, vault };
+        assert_eq!(tables(&a.lib), tables(&library().lib));
+    }
 
     // The large pack is read again to learn what is in it. Then it can be cleared.
     let waiting: i64 =
@@ -559,6 +568,273 @@ async fn what_the_deleting_device_never_saw_lives_on() {
 }
 
 #[tokio::test]
+async fn a_new_device_leaves_the_text_as_it_is() {
+    for writes_on in [true, false] {
+        // The packs of the second one come first by name.
+        let (a, b) = loop {
+            let (a, b) = pair().await;
+            if b.device() < a.device() {
+                break (a, b);
+            }
+        };
+        let id = a.add_text(ROOT, "One", &["He ran to the harbour.", "It rained.", "The end."]);
+        a.keep(&id, "First draft").unwrap();
+        settle(&[&a, &b]).await;
+        change_apart(&a, &b, &id).await;
+        settle(&[&a, &b]).await;
+        assert_eq!(a.text(&id), super::TOGETHER);
+        if writes_on {
+            a.write(&id, &super::LATER);
+            settle(&[&a, &b]).await;
+        }
+        // Where both were brought together is no longer of use and goes, but the
+        // old versions stand beside something that is.
+        a.wait(2);
+        a.sync().await;
+        let (words, _) = in_memory(&a);
+        assert!(words.contains("It rained.") && words.contains("He ran") && words.contains(&a.text(&id)), "{words}");
+        let (text, history) = (a.text(&id), a.revisions(&id).unwrap().len());
+
+        let c = Device::connect(library(), &a.remote, false).await;
+        assert!(c.sync().await.conflicts.is_empty(), "it was settled long ago");
+        assert_eq!(c.text(&id), text);
+        settle(&[&a, &b, &c]).await;
+        assert_eq!((a.text(&id), a.revisions(&id).unwrap().len()), (text, history));
+    }
+}
+
+/// Of a new device whose folder is still filling, others may have moved on.
+#[tokio::test]
+async fn a_device_that_first_gets_only_old_versions_gives_way() {
+    for writes_on in [true, false] {
+        let folder = Carried::new();
+        let a = Device::connect(library(), &folder.another(), true).await;
+        let id = a.add_text(ROOT, "One", &["He ran to the harbour.", "It rained.", "The end."]);
+        a.keep(&id, "First draft").unwrap();
+        a.sync().await;
+        folder.carry_to(&folder);
+        let b = Device::connect(library(), &folder.another(), false).await;
+        let sync = async || {
+            for _ in 0..3 {
+                for device in [&a, &b] {
+                    folder.carry_to(&device.remote);
+                    device.sync().await;
+                }
+            }
+        };
+        sync().await;
+        change_apart(&a, &b, &id).await;
+        folder.carry_to(&folder);
+        let late = folder.another();
+        sync().await;
+        assert_eq!(a.text(&id), TOGETHER);
+        if writes_on {
+            a.write(&id, &super::LATER);
+            sync().await;
+        }
+        let text = a.text(&id);
+
+        // It brings the old versions together itself, later than everything else.
+        let c = Device::connect(library(), &late, false).await;
+        c.sync().await;
+        assert_eq!(c.text(&id), TOGETHER);
+        for _ in 0..3 {
+            sync().await;
+            folder.carry_to(&c.remote);
+            c.sync().await;
+        }
+        assert_eq!([a.text(&id), b.text(&id), c.text(&id)], [text.clone(), text.clone(), text]);
+    }
+}
+
+const DAY: i64 = 86_400_000;
+
+impl<R: Remote + Clone> Device<R> {
+    /// The time of everything in the trash runs out on this device.
+    fn run_out(&self) -> usize {
+        self.clear_trash_at(now_ms() + 15 * DAY).unwrap() + self.clear_trash_at(now_ms() + 16 * DAY).unwrap()
+    }
+
+    /// The titles below a note, each with its depth.
+    fn outline(&self, parent: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for row in self.children(parent).unwrap() {
+            out.push(row.title.clone());
+            out.extend(self.outline(&row.id).into_iter().map(|title| format!("  {title}")));
+        }
+        out
+    }
+}
+
+#[tokio::test]
+async fn what_was_taken_out_in_time_outlives_the_trash() {
+    // The device that deletes it may learn of that before or after it tells.
+    for told_first in [false, true] {
+        let (a, b) = pair().await;
+        let book = a.add(ROOT, "Book");
+        a.add(ROOT, "Notes");
+        for part in ["Part one", "Part two"] {
+            let part = a.add(&book, part);
+            for chapter in ["First", "Second", "Third"] {
+                a.add_text(&part, chapter, &[&format!("{chapter} chapter.")]);
+            }
+        }
+        let other = a.add_text(ROOT, "Other", &["Not needed."]);
+        settle(&[&a, &b]).await;
+        let outline = a.outline(ROOT);
+        a.remove(&book, ROOT).unwrap();
+        a.remove(&other, ROOT).unwrap();
+        settle(&[&a, &b]).await;
+
+        // Out of reach of each other, one takes the book out and the time runs
+        // out on the other.
+        b.restore(&book).unwrap();
+        if told_first {
+            b.sync().await;
+        }
+        assert_eq!(a.run_out(), 10);
+        a.sync().await;
+        assert_eq!(b.sync().await.rescued.len(), 9);
+        settle(&[&a, &b]).await;
+        assert_eq!(a.outline(ROOT), outline[..outline.len() - 1]);
+        assert!(a.trash().unwrap().is_empty() && b.trash().unwrap().is_empty());
+        let c = Device::connect(library(), &a.remote, false).await;
+        c.sync().await;
+        assert_eq!(a.view(), c.view());
+    }
+
+    // Known in time, it is simply not in the trash any more.
+    let (a, b) = pair().await;
+    let note = a.add(ROOT, "Note");
+    a.remove(&note, ROOT).unwrap();
+    settle(&[&a, &b]).await;
+    b.restore(&note).unwrap();
+    b.sync().await;
+    a.sync().await;
+    assert_eq!(a.run_out(), 0);
+    assert!(!a.note(&note).unwrap().trashed);
+}
+
+#[tokio::test]
+async fn a_moved_note_stays_when_its_old_folder_is_deleted_elsewhere() {
+    // The time of the folder is up before the devices hear of each other, or after.
+    for in_time in [true, false] {
+        let (a, b) = pair().await;
+        let (old, new) = (a.add(ROOT, "Old"), a.add(ROOT, "New"));
+        // It has been there before, which the deleting device knows.
+        let part = a.add(&new, "Part");
+        a.move_note(&part, &new, &old, &Place::Last).unwrap();
+        a.add_text(&part, "Chapter", &["Needed."]);
+        let single = a.add_text(&old, "Single", &["Needed too."]);
+        a.add_text(&old, "Draft", &["Not needed."]);
+        // Also in another folder for a while. Here the deleting device knows that
+        // it no longer is.
+        let gone = a.add(&old, "Gone");
+        a.place(&gone, &new, &Place::Last).unwrap();
+        settle(&[&a, &b]).await;
+        a.remove(&gone, &new).unwrap();
+        for note in [&part, &single] {
+            b.move_note(note, &old, &new, &Place::Last).unwrap();
+        }
+        // One is thrown away by itself, the rest with the folder.
+        a.remove(&single, &old).unwrap();
+        a.remove(&old, ROOT).unwrap();
+        let here = ["New", "  Part", "    Chapter", "  Single"];
+        if in_time {
+            // Neither of them ever shows it in the trash once it has heard. The tree
+            // has to be told where it is again.
+            a.sync().await;
+            let mut news = b.lib.subscribe();
+            b.sync().await;
+            assert_eq!(b.outline(ROOT), here);
+            let told: Vec<String> = std::iter::from_fn(|| news.try_recv().ok()).flat_map(|c| c.parents).collect();
+            assert!(told.contains(&new) && told.contains(&part), "{told:?}");
+            a.sync().await;
+            assert_eq!(a.outline(ROOT), here);
+            assert_eq!(
+                a.trash().unwrap().iter().map(|t| (t.title.as_str(), t.inside)).collect::<Vec<_>>(),
+                [("Old", 2)]
+            );
+        }
+        assert_eq!(a.run_out(), if in_time { 3 } else { 6 });
+        settle(&[&a, &b]).await;
+        assert_eq!(b.outline(ROOT), here);
+        assert!(b.trash().unwrap().is_empty());
+    }
+}
+
+/// Another device first tells that it threw a folder away, and only later that the
+/// time was up.
+#[tokio::test]
+async fn a_moved_note_outlives_what_is_heard_step_by_step() {
+    let (a, b) = pair().await;
+    let old = a.add(ROOT, "Old");
+    let note = a.add_text(&old, "Note", &["Needed."]);
+    settle(&[&a, &b]).await;
+    b.move_note(&note, &old, ROOT, &Place::Last).unwrap();
+    a.remove(&old, ROOT).unwrap();
+    session(&a).send(&mut Outcome::default()).await.unwrap();
+    assert_eq!(a.run_out(), 2);
+    session(&b).receive(&mut Outcome::default()).await.unwrap();
+    assert_eq!(b.titles(ROOT), ["Note"]);
+    session(&a).send(&mut Outcome::default()).await.unwrap();
+    settle(&[&a, &b]).await;
+    assert_eq!(a.titles(ROOT), ["Note"]);
+}
+
+/// A folder comes back on one device while what went along hasn't been heard of
+/// everywhere.
+#[tokio::test]
+async fn what_went_along_comes_back_with_its_folder() {
+    let (a, b) = pair().await;
+    let (one, two) = (a.add(ROOT, "One"), a.add(ROOT, "Two"));
+    let shared = a.add_text(&one, "Shared", &["In both."]);
+    a.place(&shared, &two, &Place::Last).unwrap();
+    settle(&[&a, &b]).await;
+    // It goes with the second folder, while another device takes out the first.
+    a.remove(&one, ROOT).unwrap();
+    settle(&[&a, &b]).await;
+    a.remove(&two, ROOT).unwrap();
+    b.restore(&one).unwrap();
+    settle(&[&a, &b]).await;
+    assert_eq!(a.outline(ROOT), ["One", "  Shared"]);
+}
+
+/// The folder that a note was put in was in the trash itself for a while.
+#[tokio::test]
+async fn a_note_comes_back_with_the_folder_it_was_put_in() {
+    let (a, b) = pair().await;
+    let (one, two) = (a.add(ROOT, "One"), a.add(ROOT, "Two"));
+    let note = a.add_text(&one, "Note", &["Needed."]);
+    settle(&[&a, &b]).await;
+    b.place(&note, &two, &Place::Last).unwrap();
+    a.remove(&note, &one).unwrap();
+    a.remove(&two, ROOT).unwrap();
+    settle(&[&a, &b]).await;
+    assert_eq!(a.outline(ROOT), ["One"]);
+    a.restore(&two).unwrap();
+    settle(&[&a, &b]).await;
+    assert_eq!(b.outline(ROOT), ["One", "Two", "  Note"]);
+}
+
+#[tokio::test]
+async fn sorting_a_folder_brings_nothing_back() {
+    for in_time in [true, false] {
+        let (a, b) = pair().await;
+        let [_, two, _] = ["One", "Two", "Three"].map(|title| a.add(ROOT, title));
+        settle(&[&a, &b]).await;
+        a.remove(&two, ROOT).unwrap();
+        b.move_note(&two, ROOT, ROOT, &Place::First).unwrap();
+        if in_time {
+            settle(&[&a, &b]).await;
+        }
+        assert_eq!(a.run_out(), 1);
+        settle(&[&a, &b]).await;
+        assert_eq!(b.titles(ROOT), ["One", "Three"]);
+    }
+}
+
+#[tokio::test]
 async fn words_in_a_locked_note_wait_for_the_password() {
     let (a, b) = pair().await;
     let id = a.add_text(ROOT, "Diary", &["Known."]);
@@ -597,16 +873,9 @@ async fn a_note_in_a_folder_deleted_for_good_keeps_a_place() {
     assert_eq!(a.titles(ROOT), ["New chapter"]);
 }
 
-/// More of them on demand: SEEDS=1-50 cargo test clearing_never
-fn seeds() -> std::ops::RangeInclusive<u64> {
-    let seeds = std::env::var("SEEDS").unwrap_or("1-2".into());
-    let (first, last) = seeds.split_once('-').expect("SEEDS=first-last");
-    first.parse().unwrap()..=last.parse().unwrap()
-}
-
 #[tokio::test]
 async fn clearing_never_loses_anything_that_is_carried_in_any_order() {
-    for seed in seeds() {
+    for seed in seeds("1-2") {
         let folder = Carried::new();
         mix(seed, || folder.another(), |dice| folder.carry(dice), || folder.files()).await;
     }
@@ -614,7 +883,7 @@ async fn clearing_never_loses_anything_that_is_carried_in_any_order() {
 
 #[tokio::test]
 async fn clearing_never_loses_anything_where_deletions_are_not_listed() {
-    for seed in seeds() {
+    for seed in seeds("1-2") {
         let remote = MemoryRemote::new();
         mix(seed, || remote.clone(), |_| false, || remote.names().into_iter().zip(remote.bodies()).collect()).await;
     }
@@ -652,7 +921,7 @@ async fn mix<R: Remote + Clone>(
             out
         };
         let pick = |random: &mut dyn FnMut(usize) -> usize| notes.get(random(notes.len().max(1))).cloned();
-        match random(14) {
+        match random(15) {
             0 | 1 => {
                 let parent = pick(&mut random).unwrap_or(ROOT.to_owned());
                 let parent = if random(2) == 0 { parent } else { ROOT.to_owned() };
@@ -689,6 +958,14 @@ async fn mix<R: Remote + Clone>(
                 }
             }
             7 => device.wait([1, 3, 30][random(3)]),
+            11 => {
+                let trash = device.trash().unwrap();
+                match trash.get(random(trash.len() * 2 + 1)) {
+                    Some(note) => device.restore(&note.id).unwrap(),
+                    None if random(3) == 0 => _ = device.run_out(),
+                    None => {}
+                }
+            }
             8..=10 => {
                 for _ in 0..random(30) {
                     carry(&mut random);
@@ -699,6 +976,36 @@ async fn mix<R: Remote + Clone>(
             }
         }
     }
+    // One device takes something out of the trash, or out of a folder that another
+    // one throws away, just before the time runs out on the others.
+    let keeper = random(3);
+    let (keeps, throws) = (&devices[keeper], &devices[(keeper + 1) % 3]);
+    let known = |device: &Device<R>, id: &str| device.note(id).is_ok_and(|n| n.content.is_some());
+    let mut kept = None;
+    let trash = keeps.trash().unwrap();
+    if random(2) == 0
+        && let Some(note) = trash.iter().find(|n| known(keeps, &n.id))
+    {
+        keeps.restore(&note.id).unwrap();
+        kept = Some(note.title.clone());
+    }
+    'moved: for folder in keeps.children(ROOT).unwrap() {
+        for note in keeps.children(&folder.id).unwrap() {
+            let there = throws.children(ROOT).unwrap().iter().any(|row| row.id == folder.id)
+                && throws.children(&folder.id).unwrap().iter().any(|row| row.id == note.id);
+            if there && kept.is_none() && known(keeps, &note.id) && known(throws, &note.id) {
+                throws.remove(&folder.id, ROOT).unwrap();
+                keeps.move_note(&note.id, &folder.id, ROOT, &Place::Last).unwrap();
+                kept = Some(note.title);
+                break 'moved;
+            }
+        }
+    }
+    if random(3) > 0 {
+        for device in devices.iter().filter(|device| device.lib.device() != keeps.lib.device()) {
+            device.run_out();
+        }
+    }
     for _ in 0..12 {
         for device in &devices {
             device.sync().await;
@@ -707,6 +1014,10 @@ async fn mix<R: Remote + Clone>(
         while carry(&mut random) {}
     }
     let view = devices[0].view();
+    if let Some(title) = kept {
+        let there = view.values().any(|v| v.starts_with(&format!("{title} |")));
+        assert!(there, "seed {seed}: {title} was taken out or moved in time");
+    }
     for device in &devices {
         assert_same(&view, &device.view(), &format!("seed {seed}: the devices differ"));
         assert!(device.has_all_files(), "seed {seed}: a file is missing");
@@ -717,7 +1028,16 @@ async fn mix<R: Remote + Clone>(
     assert_same(&view, &new.view(), &format!("seed {seed}: something is missing on the remote"));
     assert!(new.has_all_files(), "seed {seed}: a file is missing on the remote");
 
-    // And nothing else lies there: each thing once, no file that isn't shown.
+    // And in the end nothing else lies there: each thing once, no file that isn't
+    // shown. One that got there after its last use is left alone for a month.
+    for _ in 0..2 {
+        for device in &devices {
+            device.wait(24 * 31);
+            device.sync().await;
+        }
+        while carry(&mut random) {}
+    }
+    assert_same(&view, &devices[0].view(), &format!("seed {seed}: something changed later"));
     let count = |sql: &str| devices[0].read().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
     let shown = count("SELECT COUNT(*) FROM files f WHERE EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = f.hash)");
     let (words, files) = on_remote(&new.vault, files());

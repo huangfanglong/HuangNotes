@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 use crate::history::Reason;
 use crate::ids::{Versions, now_ms};
 use crate::library::{Entity, Place, Write};
-use crate::notes::{branch_key, first_parent, is_live};
+use crate::notes::{branch_key, is_live, knew_place};
 use crate::protect::{SETTING as PROTECTION, spare_setting};
 
 /// When another device deletes a note for good, it clears the remote itself.
@@ -51,6 +51,20 @@ struct NoteState {
     /// Of a purged note: the edits that the device knew of which did it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<String>,
+    /// Of a note in the trash or a purged one: the places that the device knew of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    places: Option<String>,
+}
+
+/// The note that a record says was deleted for good.
+pub(super) fn ended(record: &Record) -> Option<String> {
+    #[derive(Deserialize)]
+    struct State {
+        id: String,
+        purged: bool,
+    }
+    let state = (record.0 == Entity::Note.name()).then(|| unpack::<State>(&record.1).ok())??;
+    state.purged.then_some(state.id)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,7 +177,7 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
         Entity::Note => db
             .prepare_cached(
                 "SELECT kind, created_at, title, sealed_title, title_clock, meta, meta_clocks, protected,
-                   trashed_at, trash_root, trash_parent, purged, state_clock, seen FROM notes WHERE id = ?",
+                   trashed_at, trash_root, trash_parent, purged, state_clock, seen, places FROM notes WHERE id = ?",
             )?
             .query_row([key], |r| {
                 Ok(NoteState {
@@ -182,6 +196,7 @@ pub(super) fn load(db: &Connection, entity: Entity, key: &str) -> Result<Option<
                     purged: r.get(11)?,
                     state_clock: r.get(12)?,
                     seen: r.get(13)?,
+                    places: r.get(14)?,
                 })
             })
             .optional()?
@@ -322,9 +337,58 @@ pub(super) struct Applied {
     pub conflicts: BTreeSet<String>,
     /// New notes with what was written into notes that another device deleted.
     pub rescued: BTreeSet<String>,
+    /// Texts that are to be brought together with the ones here at the end.
+    pub rivals: Vec<Rival>,
+}
+
+/// A text that was changed apart from the one here.
+pub(super) struct Rival {
+    /// The pack it stands in.
+    pub pack: i64,
+    pub record: Record,
+    /// The number of edits in it. One that contains another has more.
+    pub edits: u64,
 }
 
 impl Write<'_> {
+    /// The number of edits in a text, if it was changed apart from the one here.
+    pub(super) fn edits_apart(&self, record: &Record) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct State {
+            note: String,
+            versions: Versions,
+        }
+        if record.0 != Entity::Content.name() {
+            return Ok(None);
+        }
+        let theirs: State = unpack(&record.1)?;
+        let mine: Option<String> = self
+            .tx
+            .prepare_cached("SELECT versions FROM contents WHERE note_id = ?")?
+            .query_row([&theirs.note], |r| r.get(0))
+            .optional()?;
+        let apart = mine.is_some_and(|mine| Versions::parse(&mine).compare(&theirs.versions).is_none());
+        Ok(apart.then(|| theirs.versions.total()))
+    }
+
+    /// Sorts records of notes that were deleted for good, so that each comes before
+    /// those inside it here. One that is kept takes along what is inside.
+    pub(super) fn outermost_first<'r>(&self, ends: Vec<(String, &'r Record)>) -> Result<Vec<&'r Record>> {
+        let mut depth = self.tx.prepare_cached(
+            "WITH RECURSIVE up(id, depth) AS (
+               SELECT ?, 0 UNION
+               SELECT b.parent_id, depth + 1 FROM up JOIN branches b ON b.note_id = up.id
+               WHERE b.deleted = 0 AND depth < 100)
+             SELECT MAX(depth) FROM up",
+        )?;
+        let mut sorted: Vec<(i64, &Record)> = Vec::with_capacity(ends.len());
+        for (id, record) in ends {
+            sorted.push((depth.query_row([id], |r| r.get(0))?, record));
+        }
+        sorted.sort_by_key(|(depth, _)| *depth);
+        Ok(sorted.into_iter().map(|(_, record)| record).collect())
+    }
+
     /// Merges one record into the library. Returns its key and what it is worth.
     pub(super) fn apply(&self, record: &Record, out: &mut Applied) -> Result<Option<(Entity, String, Worth)>> {
         let Some(entity) = Entity::parse(&record.0) else { return Ok(None) };
@@ -384,7 +448,7 @@ impl Write<'_> {
     }
 
     fn apply_note(&self, note: NoteState, out: &mut Applied) -> Result<(String, Worth)> {
-        let id = note.id;
+        let id = note.id.clone();
         if id == ROOT {
             return Ok((id, Worth::Old));
         }
@@ -396,16 +460,17 @@ impl Write<'_> {
             .tx
             .prepare_cached("SELECT title_clock, state_clock, meta, meta_clocks, purged FROM notes WHERE id = ?")?
             .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
-        // Whatever else happened to it, a note that was deleted for good stays so.
-        let ends = note.purged && !purged;
+        // Whatever else happened to it, a note that was deleted for good stays so,
+        // and its stamp keeps telling what that was decided on.
+        let (here, there) = ((purged, state_clock.as_str()), (note.purged, note.state_clock.as_str()));
         let gone = note.purged || purged;
-        if ends {
-            self.rescue(&id, &state_clock, &note.state_clock, note.seen.as_deref(), out)?;
+        if note.purged && !purged {
+            self.rescue(&id, &state_clock, &note, out)?;
         }
         let mut changed = false;
-        let mut same = title_clock == note.title_clock && state_clock == note.state_clock && purged == note.purged;
+        let mut same = title_clock == note.title_clock && here == there;
         // Whether anything here is newer than in the record.
-        let mut ahead = title_clock > note.title_clock || state_clock > note.state_clock || (purged && !note.purged);
+        let mut ahead = title_clock > note.title_clock || here > there;
         if note.title_clock > title_clock {
             self.tx.execute(
                 "UPDATE notes SET kind = ?, created_at = ?, title = ?, sealed_title = ?, title_clock = ?,
@@ -422,16 +487,17 @@ impl Write<'_> {
             )?;
             changed = true;
         }
-        if note.state_clock > state_clock || ends {
+        if there > here {
             self.tx.execute(
-                "UPDATE notes SET protected = ?, trashed_at = ?, trash_root = ?, trash_parent = ?, purged = ?,
-                   seen = COALESCE(seen, ?), state_clock = MAX(state_clock, ?) WHERE id = ?",
+                "UPDATE notes SET protected = ?, trashed_at = ?, trash_root = ?, trash_parent = ?, places = ?, purged = ?,
+                   seen = COALESCE(?, seen), state_clock = ? WHERE id = ?",
                 params![
                     note.protected,
                     note.trashed_at,
                     note.trash_root,
                     note.trash_parent,
-                    gone,
+                    note.places,
+                    note.purged,
                     note.seen,
                     note.state_clock,
                     id
@@ -501,43 +567,73 @@ impl Write<'_> {
         Ok((id, worth))
     }
 
-    /// Another device deletes a note for good. What it never saw of the text, or
-    /// what was taken out of the trash here since, lives on in a new note.
-    fn rescue(&self, id: &str, mine: &str, theirs: &str, seen: Option<&str>, out: &mut Applied) -> Result<()> {
+    /// Another device deletes a note for good. If it never saw some of the text, or
+    /// if the note was taken out of the trash or moved here without its knowing,
+    /// the note lives on as a new one. Outside the trash that takes over its places
+    /// and what is inside.
+    fn rescue(&self, id: &str, clock: &str, end: &NoteState, out: &mut Applied) -> Result<()> {
         let Some(text) = body(&self.tx, id)? else { return Ok(()) };
-        let unseen = match seen {
+        let unseen = match &end.seen {
             Some(seen) => !Versions::parse(seen).contains(&text.versions),
-            None => text.clock.as_str() > theirs,
+            None => text.clock > end.state_clock,
         };
         let (live, trash_parent): (bool, Option<String>) =
             self.tx.query_row("SELECT trashed_at IS NULL, trash_parent FROM notes WHERE id = ?", [id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?;
-        if !unseen && !(live && mine > theirs) {
+        // Another note, the position and the stamp.
+        let branches = |sql: &str| -> Result<Vec<(String, String, String)>> {
+            let mut query = self.tx.prepare_cached(sql)?;
+            Ok(query.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)
+        };
+        let mut places = branches("SELECT parent_id, pos, clock FROM branches WHERE note_id = ? AND deleted = 0")?;
+        let mut inside = branches("SELECT note_id, pos, clock FROM branches WHERE parent_id = ? AND deleted = 0")?;
+        // The same stamp comes from an older version that had merged both states.
+        let taken_out = (live && clock >= end.state_clock.as_str()).then(|| clock.to_owned());
+        let moved = places
+            .iter()
+            .filter(|(parent, _, clock)| !knew_place(end.places.as_deref(), parent, clock))
+            .filter(|(parent, _, _)| is_live(&self.tx, parent).unwrap_or(false))
+            .map(|(_, _, clock)| clock.clone())
+            .max();
+        if !live && moved.is_none() {
+            (places, inside) = (Vec::new(), Vec::new());
+        }
+        let since = taken_out.or(moved);
+        if !unseen && since.is_none() {
             return Ok(());
         }
-        // The name comes from what it is, so that all devices with the same text
-        // save it once.
-        let copy = &blake3::hash(format!("{id} {}", text.versions.to_text()).as_bytes()).to_hex()[..16];
+        // The name comes from what it is and what was done with it, so that all
+        // devices that know the same save it once.
+        let what = format!("{id} {}{}", text.versions.to_text(), since.unwrap_or_default());
+        let copy = &blake3::hash(what.as_bytes()).to_hex()[..16];
         if self.tx.prepare_cached("SELECT 1 FROM notes WHERE id = ?")?.exists([copy])? {
             return Ok(());
         }
         self.copy(id, copy).map_err(|e| match e {
             // It is encrypted under its name. To change that takes the password.
             Error::Locked => Error::invalid(
-                "Another device deleted a protected note that you have written in here. Unlock your protected notes, so that your text can be kept.",
+                "Another device deleted a protected note for good that you still use here. Unlock your protected notes, so that it can be kept.",
             ),
             other => other,
         })?;
-        let mut home = trash_parent.filter(|parent| is_live(&self.tx, parent).unwrap_or(false));
-        if home.is_none() {
-            home = first_parent(&self.tx, id)?;
+        self.mark_everywhere(Entity::Note, copy)?;
+        self.mark_everywhere(Entity::Content, copy)?;
+        let put = |parent: &str, note: &str, pos: &str| -> Result<()> {
+            self.put_branch(parent, note, pos)?;
+            self.mark_everywhere(Entity::Branch, &branch_key(parent, note))
+        };
+        for (parent, pos, _) in &places {
+            put(parent, copy, pos)?;
         }
-        let home = home.unwrap_or_else(|| ROOT.into());
-        self.place(copy, &home, &Place::Last)?;
-        for (entity, key) in [(Entity::Note, copy), (Entity::Content, copy), (Entity::Branch, &branch_key(&home, copy))]
-        {
-            self.mark_everywhere(entity, key)?;
+        for (child, pos, _) in &inside {
+            put(copy, child, pos)?;
+        }
+        if places.is_empty() {
+            let home = trash_parent.filter(|parent| is_live(&self.tx, parent).unwrap_or(false));
+            let home = home.unwrap_or_else(|| ROOT.into());
+            self.place(copy, &home, &Place::Last)?;
+            self.mark_everywhere(Entity::Branch, &branch_key(&home, copy))?;
         }
         out.check.insert(copy.to_owned());
         out.rescued.insert(copy.to_owned());
@@ -597,7 +693,17 @@ impl Write<'_> {
             self.mark(Entity::Content, &id)?;
             return Ok((id, Worth::New));
         };
-        let worth = match mine.versions.compare(&theirs.versions) {
+        let order = match mine.versions.compare(&theirs.versions) {
+            // Two devices brought the same edits together in different ways. All
+            // choose the same: what was merged rather than one of the sides, and
+            // where more was kept.
+            Some(Ordering::Equal) if mine.hash != theirs.hash => {
+                let chars = self.tx.query_row("SELECT chars FROM notes WHERE id = ?", [&id], |r| r.get(0))?;
+                Some((mine.merged, chars, &mine.hash).cmp(&(theirs.merged, count.chars, &theirs.hash)))
+            }
+            order => order,
+        };
+        let worth = match order {
             Some(Ordering::Equal) => self.unmark(Entity::Content, &id)?,
             Some(Ordering::Greater) => Worth::Old,
             Some(Ordering::Less) => {
@@ -640,7 +746,10 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Two devices edited the note without knowing of each other.
+    /// Two devices edited the note without knowing of each other. Bringing that
+    /// together is no edit of its own. So the result only counts the edits of both
+    /// and has the stamp of the last one. Made from old versions, it is contained in
+    /// what others have made of them since, and gives way.
     #[allow(clippy::too_many_arguments)]
     fn reconcile(
         &self,
@@ -654,15 +763,12 @@ impl Write<'_> {
     ) -> Result<()> {
         let mut versions = mine.versions.clone();
         versions.join(&theirs.versions);
+        let clock = mine.clock.clone().max(theirs.clock.clone());
         if mine.hash == theirs.hash {
-            // Both arrived at the same text, usually by the same merge.
-            let clock = mine.clock.clone().max(theirs.clock);
             return self.store_body(id, &Body { versions, clock, merged: mine.merged && theirs.merged, ..mine });
         }
         let i_am_newer = (&mine.clock, &mine.hash) > (&theirs.clock, &theirs.hash);
-        // Two different merges of the same edits must not be merged again and
-        // again. Between them the newer one simply wins.
-        let mergeable = kind == "text" && !mine.sealed && !theirs.sealed && !(mine.merged && theirs.merged);
+        let mergeable = kind == "text" && !mine.sealed && !theirs.sealed;
         if mergeable && let Some(base) = self.common_base(id, &mine.versions, &theirs.versions)? {
             let (my_doc, their_doc) = (decode(&mine.bytes)?, decode(&theirs.bytes)?);
             let (older, newer) = if i_am_newer { (&their_doc, &my_doc) } else { (&my_doc, &their_doc) };
@@ -675,15 +781,14 @@ impl Write<'_> {
                 "INSERT OR REPLACE INTO bases VALUES (?, ?, ?, ?)",
                 params![id, theirs.bytes, theirs.versions.to_text(), now_ms()],
             )?;
-            versions.bump(self.lib.device());
             let mine_at: i64 = self.tx.query_row("SELECT edited_at FROM notes WHERE id = ?", [id], |r| r.get(0))?;
-            return self.put_body(id, &result.doc, &versions, &self.stamp(), true, edited_at.max(mine_at));
+            return self.put_body(id, &result.doc, &versions, &clock, true, edited_at.max(mine_at));
         }
         self.keep_loser(id, if i_am_newer { &theirs } else { &mine }, out)?;
         if i_am_newer {
-            self.store_body(id, &Body { versions, ..mine })
+            self.store_body(id, &Body { versions, merged: false, ..mine })
         } else {
-            self.accept(id, &Body { versions, ..theirs }, count, edited_at)
+            self.accept(id, &Body { versions, merged: false, ..theirs }, count, edited_at)
         }
     }
 

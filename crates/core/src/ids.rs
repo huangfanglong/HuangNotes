@@ -36,6 +36,11 @@ pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// The time in a stamp of the clock below.
+pub(crate) fn time_of(stamp: &str) -> Option<i64> {
+    i64::from_str_radix(stamp.get(..12)?, 16).ok()
+}
+
 /// A hybrid logical clock. Stamps sort by time as strings, never repeat, and
 /// always come after every stamp this device has seen, even when another
 /// device's clock runs ahead.

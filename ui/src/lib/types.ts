@@ -73,6 +73,8 @@ export interface Note {
   protected: boolean;
   locked: boolean;
   trashed: boolean;
+  /** When it leaves the trash by itself. */
+  goesAt?: number;
   places: Crumb[][];
   content: DocNode | null;
   hash: string | null;
@@ -246,6 +248,8 @@ export interface Trashed {
   kind: Kind;
   locked: boolean;
   trashedAt: number;
+  /** When it is deleted for good. */
+  goesAt: number;
   inside: number;
   words: number;
 }

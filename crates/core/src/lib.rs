@@ -18,6 +18,7 @@ mod protect;
 mod search;
 pub mod sync;
 mod transfer;
+mod trash;
 mod writing;
 
 pub use book::{FindResult, OutlineRow, ReadingPart};

@@ -88,7 +88,12 @@
           });
         }
         if (event.rescued.length) {
-          toasts.show('Another device deleted a note that you had written in here. Your text is kept as a new note.', {
+          const count = event.rescued.length;
+          const text =
+            count === 1
+              ? 'Another device deleted a note for good that you still use here. It is kept as a new note.'
+              : `Another device deleted ${count} notes for good that you still use here. They are kept as new notes.`;
+          toasts.show(text, {
             label: 'Show it',
             run: () => workspace.open(event.rescued[0]!),
           });

@@ -104,15 +104,19 @@ If two devices change different paragraphs of a note while apart, both changes
 stay. If they change the same words, the later version stays in the text and the
 other one goes to the note's history.
 
-**Deleted notes.** What is in the trash stays in the sync places as well, so that
-every device can take it out again. What you delete for good or empty from the
-trash is deleted in all of them, with its history, pictures and videos, and you
-never have to tidy up there. In OneDrive and other folders the text follows an
-hour after the pictures, because the files that take its place get a head start.
-OneDrive keeps deleted files in its recycle bin for up to 30 days and counts them
-until then; when many go at once, it may ask whether you meant it. If you had
-written in a note that another device deleted without knowing, your text is kept
-as a new note.
+**Deleted notes.** What you delete stays in the trash for 15 days, and every
+device can take it out again. After that, or when you empty the trash yourself,
+it is deleted for good in all sync places, with its history, pictures and
+videos, and you never have to tidy up there. The trash empties itself only while
+all your sync places can be reached, because another device may have taken
+something out. In OneDrive and other folders the text follows an hour after the
+pictures, because the files that take its place get a head start. OneDrive keeps
+deleted files in its recycle bin for up to 30 days and counts them until then;
+when many go at once, it may ask whether you meant it. A note that you moved out
+of a folder stays where it is, even if another device deletes that folder before
+it has heard. If you had written in a note, moved it or taken it out of the
+trash, and another device deletes it for good without knowing, it is kept as a
+new note.
 
 If files are deleted there by hand, HuangNotes stores them again.
 

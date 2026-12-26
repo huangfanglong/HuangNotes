@@ -31,9 +31,7 @@ pub fn merge(base: &Value, older: &Value, newer: &Value) -> Merged {
             Chunk::Conflict { base: br, older: or, newer: nr } => {
                 let (bs, os, ns) = (&children(base)[br], &children(older)[or], &children(newer)[nr]);
                 if bs.is_empty() {
-                    // Both sides added something here. Keep both.
-                    content.extend_from_slice(os);
-                    content.extend_from_slice(ns);
+                    content.extend(both(os, ns));
                 } else if bs.len() == os.len() && bs.len() == ns.len() {
                     for ((b, o), n) in bs.iter().zip(os).zip(ns) {
                         let (block, clash) = merge_block(b, o, n);
@@ -50,6 +48,20 @@ pub fn merge(base: &Value, older: &Value, newer: &Value) -> Merged {
     let mut doc = newer.clone();
     doc["content"] = content.into();
     Merged { doc, conflicts }
+}
+
+/// What both sides added in the same place. Where that is the same, one of them
+/// may have it from the other, so it comes once.
+fn both(older: &[Value], newer: &[Value]) -> Vec<Value> {
+    let keys = |side: &[Value]| side.iter().map(canonical).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &keys(older), &keys(newer)) {
+        out.extend_from_slice(&older[op.old_range()]);
+        if !matches!(op, DiffOp::Equal { .. }) {
+            out.extend_from_slice(&newer[op.new_range()]);
+        }
+    }
+    out
 }
 
 /// Merges one block. The flag is set when words clash.
@@ -176,6 +188,7 @@ mod tests {
     fn keeps_both_additions_in_the_same_place() {
         check(&["a"], &["a", "from laptop"], &["a", "from desktop"], &["a", "from laptop", "from desktop"], 0);
         check(&["a"], &["a", "same"], &["a", "same"], &["a", "same"], 0);
+        check(&["a"], &["a", "one", "both"], &["a", "both", "two"], &["a", "one", "both", "two"], 0);
         check(&[], &["x"], &["y"], &["x", "y"], 0);
     }
 

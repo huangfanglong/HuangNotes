@@ -93,8 +93,8 @@
       </select>
     </Field>
     <p class="prose">
-      What you delete for good or empty from the trash is deleted in all these places too, with its pictures and videos. You never
-      have to tidy up there.
+      What is deleted for good, by you or after 15 days in the trash, is deleted in all these places too, with its pictures and
+      videos. You never have to tidy up there.
     </p>
     <p class="prose">
       Two devices that change the same note while apart are brought together paragraph by paragraph. If both changed the same

@@ -145,8 +145,17 @@ it too. Records of encrypted text name its files; if one doesn't, nothing is
 deleted until the notes are unlocked. A file stays on the disk of a device for
 30 days after its last use.
 
-Deleting a note for good is final. Its row remains, with the edits that the device
-knew of which deleted it. A device with others keeps its text as a new note.
+Deleting a note for good is final. Its row remains, with the edits and places that
+the device knew of which deleted it. A device with others keeps the note as a new
+one, in the same places and with everything inside.
+
+**The trash** empties itself after 15 days (`crates/core/src/trash.rs`), on every
+device for itself. As nobody looks at that moment, a device waits until it has
+known for a day that the time is nearly up, in case its date is wrong or its
+library is a backup that was put back, and until all remotes have been in reach
+for ten minutes. Nothing goes that still has a place in the tree. What is deleted
+this way keeps the stamp of when it was thrown away, so that a device where it was
+taken out of the trash later can tell and keeps it too.
 
 Merging needs no server and gives the same result in any order:
 
@@ -155,15 +164,22 @@ Merging needs no server and gives the same result in any order:
 - Content carries a version vector. If neither version contains the other, the
   two are merged paragraph by paragraph against their common ancestor. Where both
   changed the same words, the later wins and the other becomes a version in the
-  history.
+  history. Bringing two versions together is no edit. The result counts the edits
+  of both and nothing else, so one that a new device made from old versions gives
+  way to the current text. A device also reads everything first and only merges
+  what is still apart then.
 - Trees are repaired afterwards: loops are cut, notes without a reachable place
-  go to the top level, and writing in a note beats deleting it earlier.
+  go to the top level, and writing in a note beats deleting it earlier. A note in
+  the trash names the places it was known to have. If it has another, someone
+  moved it out of the folder that was thrown away, and it stays.
 
-`crates/core/src/sync/tests.rs` runs three devices through random edits and
-checks that they agree and that no line is lost. `tests/clear.rs` lets them delete
-for good and clear as well, over a folder whose files arrive in any order, and
-checks that a new device finds everything there and that nothing else is left.
-`SEEDS=1-50` runs more of these histories.
+`crates/core/src/sync/tests.rs` runs two and three devices through random edits
+and checks that they agree, that no line is lost and that another device which
+comes later changes nothing. `tests/clear.rs` lets them delete for good, take
+notes out of the trash and clear as well, over a folder whose files arrive in
+any order. It checks that what was taken out in time is still there, that a new
+device finds everything, and that nothing else is left. `SEEDS=1-50` runs more
+of these histories.
 
 The library key is random. A header on the remote holds it, locked with the sync
 passphrase. Object names and file hashes are keyed, so a remote sees sizes and
