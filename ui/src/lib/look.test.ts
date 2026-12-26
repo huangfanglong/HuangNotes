@@ -35,7 +35,7 @@ describe('a typeface', () => {
   it('shows from the library first, then where it is installed, then in one of ours', () => {
     const plain = { scale: 1, sans: false, loose: false, files: [] };
     expect(faceCss('courier')).toBe("'Courier New', Courier");
-    expect(faceCss({ ...georgia, loose: false })).toBe(`"note font aaaaaaaa bbbbbbbb", "Georgia", 'Literata Variable'`);
+    expect(faceCss({ ...georgia, loose: false })).toBe(`"note-font-aaaaaaaa-bbbbbbbb", "Georgia", 'Literata Variable'`);
     expect(faceCss({ ...plain, name: 'Private', sans: true })).toBe(`"Private", 'Archivo Variable'`);
     // Accents that would end up beside their letters.
     expect(faceCss({ ...georgia, files: [] })).toBe(`'Literata Vietnamese', "Georgia", 'Literata Variable'`);

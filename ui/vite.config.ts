@@ -41,7 +41,13 @@ export default defineConfig({
       {
         extends: true,
         resolve: { conditions: ['browser'] },
-        test: { name: 'pages', include: ['src/**/*.page.test.ts'], environment: 'happy-dom' },
+        test: {
+          name: 'pages',
+          include: ['src/**/*.page.test.ts'],
+          environment: 'happy-dom',
+          // The drawing tool is made for bundlers, so it goes through this one.
+          server: { deps: { inline: [/excalidraw/] } },
+        },
       },
     ],
   },

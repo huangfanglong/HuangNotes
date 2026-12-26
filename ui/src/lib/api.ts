@@ -117,6 +117,16 @@ export function mediaUrl(hash: string, width?: number): string {
   return width ? `${base}?w=${width}` : base;
 }
 
+/** A file as an address that holds all of it. */
+export function dataUrl(file: Blob): Promise<string> {
+  return new Promise((done, failed) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => failed(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 const CHUNK = 4 << 20;
 
 /** Stores a file and returns what the library knows about it. */

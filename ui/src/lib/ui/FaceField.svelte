@@ -4,13 +4,19 @@
   import Icon from './Icon.svelte';
 
   interface Props {
-    face: Face;
+    /** None if what is selected is set in several. */
+    face: Face | null;
     label: string;
+    /** Typefaces that come with the app for this place only. */
+    more?: OwnFace[];
+    /** For the button. */
+    class?: string;
     /** Shows a typeface in the text while it is only looked at in the list. */
     ontry: (face: Face | null) => void;
     onchoose: (face: Face) => void;
+    onopen?: (open: boolean) => void;
   }
-  let { face, label, ontry, onchoose }: Props = $props();
+  let { face, label, more = [], class: kind = '', ontry, onchoose, onopen }: Props = $props();
 
   interface Entry {
     face: Face;
@@ -28,6 +34,8 @@
   let busy = $state(false);
   let query = $state('');
   let at = $state(-1);
+  /** The line that shows in the text. A search moves the highlight without that. */
+  let shown = -1;
   let installed = $state.raw<Installed[]>([]);
   let used = $state.raw<OwnFace[]>([]);
   /** The one in use when the list was opened, whatever is tried out meanwhile. */
@@ -35,7 +43,10 @@
   const now = $derived(before ?? face);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const included: Entry[] = Object.entries(FACES).map(([key, { name }]) => ({ face: key as Face, name }));
+  const included = $derived<Entry[]>([
+    ...more.map((own) => ({ face: own, name: own.name })),
+    ...Object.entries(FACES).map(([key, { name }]) => ({ face: key as Face, name })),
+  ]);
 
   const groups = $derived.by(() => {
     const here = new Set(installed.map((font) => font.name));
@@ -57,7 +68,7 @@
     const found = await attempt(() => Promise.all([fonts.installed(), fonts.used()]));
     if (!found) return;
     [installed, used] = found;
-    if (!query) at = entries.findIndex((entry) => sameFace(entry.face, now));
+    if (!query) at = entries.findIndex((entry) => now && sameFace(entry.face, now));
     requestAnimationFrame(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'center' }));
   }
 
@@ -80,15 +91,21 @@
     if (event.newState === 'open') {
       place();
       query = '';
-      at = -1;
+      at = shown = -1;
       before = face;
       open = true;
+      onopen?.(true);
       void load();
     } else {
       clearTimeout(timer);
       before = null;
       ontry(null);
+      onopen?.(false);
     }
+  }
+
+  export function show() {
+    if (!open) box?.showPopover();
   }
 
   function ontoggle(event: ToggleEvent) {
@@ -103,7 +120,7 @@
   }
 
   function look(index: number, after: number) {
-    at = index;
+    at = shown = index;
     clearTimeout(timer);
     // Not every font the pointer passes on its way.
     timer = setTimeout(() => ontry(entries[index]?.face ?? null), after);
@@ -131,8 +148,8 @@
   }
 </script>
 
-<button bind:this={button} type="button" class="face" popovertarget={id} aria-label="{label}: {faceName(now)}">
-  <span class="name" style:font-family={faceCss(now)}>{faceName(now)}</span>
+<button bind:this={button} type="button" class={['face', kind]} popovertarget={id} aria-label="{label}: {now ? faceName(now) : 'several'}">
+  <span class="name" style:font-family={now && faceCss(now)}>{now ? faceName(now) : 'Several'}</span>
   <Icon name="caret-down" size={14} />
 </button>
 
@@ -147,7 +164,7 @@
   {#if open}
     <input
       bind:value={query}
-      oninput={() => (at = query ? 0 : -1)}
+      oninput={() => ((at = query ? 0 : -1), (shown = -1))}
       {onkeydown}
       placeholder="Search fonts"
       role="combobox"
@@ -170,10 +187,10 @@
             tabindex="-1"
             aria-selected={index === at}
             title={entry.name}
-            onpointermove={(e) => (e.movementX || e.movementY) && index !== at && look(index, 160)}
+            onpointermove={(e) => (e.movementX || e.movementY) && index !== shown && look(index, 160)}
             onclick={() => choose(entry)}
           >
-            <span class="sign">{#if sameFace(entry.face, now)}<Icon name="check" size={15} />{/if}</span>
+            <span class="sign">{#if now && sameFace(entry.face, now)}<Icon name="check" size={15} />{/if}</span>
             <span class="name" style:font-family={faceCss(entry.face)}>{entry.name}{#if entry.native}<span class="native">{entry.native}</span>{/if}</span>
           </div>
         {/each}

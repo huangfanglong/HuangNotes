@@ -41,6 +41,10 @@ npm run desktop:build    # make an installer in target/release/bundle
   devices without it show it as well. Fonts whose maker forbids copies stay where
   they are; elsewhere one of the seven stands in for them. A page in a browser
   isn't told which fonts a computer has and offers the seven and yours.
+- The texts of a sketch have the same list, with four more that were made for
+  drawings. Choose one in the panel that shows when a text is selected or the text
+  tool is active. Other notes show the sketch in its fonts, and pictures exported
+  from its menu contain them.
 - In a text, `/` inserts a picture, video, list, table, footnote, sheet, mind map
   or sketch. `@` links another note. Markdown works while typing and pasting.
   Settings, Shortcuts lists the rest.

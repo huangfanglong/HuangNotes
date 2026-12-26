@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sketchPicture } from '../sketch/picture';
   import type { DocNode, Kind } from '../types';
 
   /** What a sheet, mind map or sketch looks like, without its tools. */
@@ -31,7 +32,7 @@
 {:else if kind === 'mindmap'}
   {#await import('../mindmap/preview') then { mindmapPreview }}{@render drawing(mindmapPreview(content))}{/await}
 {:else if kind === 'sketch'}
-  {@render drawing(String(content.preview ?? ''))}
+  <div class="sketch" role="img" aria-label={title} {@attach (element) => element.replaceChildren(sketchPicture(content) ?? '')}></div>
 {/if}
 
 <style>
@@ -54,14 +55,26 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  img {
+  img,
+  .sketch :global(svg) {
     display: block;
+    width: auto;
+    height: auto;
     max-width: 100%;
     max-height: 420px;
     margin: 0 auto;
     padding: 12px;
   }
-  :global([data-theme='dark']) img {
+  .sketch {
+    cursor: default;
+    user-select: none;
+  }
+  .sketch :global(text) {
+    /* As wide as in the sketch at every size, instead of fitted to the pixels. */
+    text-rendering: geometricPrecision;
+    white-space: pre;
+  }
+  :global([data-theme='dark']) :is(img, .sketch) {
     filter: invert(0.88) hue-rotate(180deg);
   }
 </style>

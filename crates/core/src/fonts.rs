@@ -50,17 +50,34 @@ impl Library {
 
     /// Typefaces with files of their own that notes or the settings use.
     pub fn fonts(&self) -> Result<Vec<Value>> {
+        const USERS: &str =
+            "SELECT u.owner FROM files f JOIN file_uses u ON u.hash = f.hash WHERE f.mime LIKE 'font/%'";
         let db = self.read()?;
-        let mut query = db.prepare(
-            "SELECT json_extract(meta, '$.look.face') FROM notes WHERE id IN (
-               SELECT u.owner FROM files f JOIN file_uses u ON u.hash = f.hash WHERE f.mime LIKE 'font/%')
-             UNION SELECT value FROM settings WHERE key = ?",
-        )?;
-        let faces = query.query_map([SETTING], |r| r.get::<_, Option<String>>(0))?;
-        let mut out = Vec::new();
+        let mut query = db.prepare(&format!(
+            "SELECT json_extract(meta, '$.look.face') FROM notes WHERE id IN ({USERS})
+             UNION SELECT value FROM settings WHERE key = ?"
+        ))?;
+        let named = query.query_map([SETTING], |r| r.get::<_, Option<String>>(0))?;
+        let mut faces: Vec<Value> = Vec::new();
+        for face in named {
+            faces.extend(face?.and_then(|f| serde_json::from_str(&f).ok()));
+        }
+        // A sketch names those of its texts in its content. One that is locked or
+        // can't be read is no reason to have none at all.
+        let mut query = db.prepare(&format!(
+            "SELECT c.note_id, c.body, c.sealed FROM contents c JOIN notes n ON n.id = c.note_id
+             WHERE n.kind = 'sketch' AND n.id IN ({USERS})"
+        ))?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let (id, body, sealed): (String, Vec<u8>, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            if let Ok(content) = self.open_body(&id, &body, sealed) {
+                faces.extend(content.get("fonts").and_then(Value::as_array).into_iter().flatten().cloned());
+            }
+        }
+        let mut out: Vec<Value> = Vec::new();
         for face in faces {
-            let face: Value = face?.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
-            if !files(&face).is_empty() {
+            if !files(&face).is_empty() && !out.contains(&face) {
                 out.push(face);
             }
         }
@@ -195,8 +212,8 @@ fn checksum(data: &[u8]) -> u32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::ROOT;
     use crate::library::testing::*;
+    use crate::{NewNote, ROOT};
     use serde_json::json;
 
     /// A font with nothing to draw, but with everything that is read here.
@@ -342,5 +359,48 @@ pub(crate) mod tests {
         lib.set_setting(SETTING, &"literata".into()).unwrap();
         assert!(uses().is_empty());
         assert!(lib.fonts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_sketch_names_the_fonts_of_its_texts() {
+        let lib = library();
+        let face = |name: &str| {
+            let path = style(lib.dir.path(), "one.ttf", &font(0, None, name.as_bytes()), 0, 400, false);
+            json!({ "name": name, "scale": 1, "files": lib.add_font(name, &[path]).unwrap() })
+        };
+        let (hand, print) = (face("Hand"), face("Print"));
+        let drawn = |faces: &[&Value]| {
+            let files: Vec<String> = faces.iter().flat_map(|f| files(f)).collect();
+            json!({ "type": "sketch", "elements": [], "fonts": faces, "files": files })
+        };
+        let add = |faces: &[&Value]| {
+            let note = NewNote {
+                parent: ROOT.into(),
+                kind: "sketch".into(),
+                content: Some(drawn(faces)),
+                ..NewNote::default()
+            };
+            lib.create(note).unwrap()
+        };
+        let plan = add(&[&hand, &print]);
+        let secret = add(&[&hand]);
+        assert_eq!(lib.fonts().unwrap(), [hand.clone(), print.clone()]);
+
+        // An older version is drawn with the fonts it had.
+        lib.keep(&plan, "First").unwrap();
+        lib.save(&plan, drawn(&[&hand]), lib.note(&plan).unwrap().hash.as_deref(), None).unwrap();
+        assert_eq!(lib.fonts().unwrap(), std::slice::from_ref(&hand));
+        let users = |face: &Value| {
+            let db = lib.read().unwrap();
+            db.query_row("SELECT COUNT(*) FROM file_uses WHERE hash = ?", [&files(face)[0]], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!((users(&hand), users(&print)), (3, 1));
+
+        // One that is locked keeps its fonts for itself, not those of the others.
+        lib.set_password("a long password").unwrap();
+        lib.protect(&secret, true, false).unwrap();
+        lib.lock().unwrap();
+        assert_eq!(lib.fonts().unwrap(), [hand]);
     }
 }

@@ -165,10 +165,13 @@ impl Write<'_> {
                  SELECT ?1, id, ?2, ?3, ?4, title, words, ?5, ?6, ?7, ?8 FROM notes WHERE id = ?9",
             )?
             .execute(params![id, now_ms(), reason.name(), label, now.bytes, now.sealed, versions, clock, note])?;
+        // How a text is set has nothing to do with its versions. A sketch says itself
+        // what its texts are drawn in.
         self.tx
             .prepare_cached(
-                "INSERT OR IGNORE INTO file_uses SELECT u.hash, ? FROM file_uses u LEFT JOIN files f ON f.hash = u.hash
-                 WHERE u.owner = ? AND COALESCE(f.mime, '') NOT LIKE 'font/%'",
+                "INSERT OR IGNORE INTO file_uses SELECT u.hash, ? FROM file_uses u
+                 JOIN notes n ON n.id = u.owner LEFT JOIN files f ON f.hash = u.hash
+                 WHERE u.owner = ? AND (n.kind = 'sketch' OR COALESCE(f.mime, '') NOT LIKE 'font/%')",
             )?
             .execute([format!("revision {id}"), note.to_owned()])?;
         self.mark(Entity::Revision, &id)?;

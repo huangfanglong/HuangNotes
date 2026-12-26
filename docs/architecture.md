@@ -77,7 +77,7 @@ core what it refers to: `files` (hashes) and `notes` (ids).
 |---|---|
 | `sheet` | `cells` by name, with what was typed in `v`; computed values are never stored |
 | `mindmap` | `root`, a tree of topics with `text` |
-| `sketch` | Excalidraw `elements`, `images` by file id, `preview` as SVG |
+| `sketch` | Excalidraw `elements`, `images` by file id, `fonts` of its texts, `preview` as SVG |
 | `map` | `places` of notes on a canvas; the relations belong to the notes |
 
 ## Library
@@ -104,6 +104,14 @@ describes every table.
   the font say whether it may be embedded in a document that is edited elsewhere;
   otherwise `files` stays empty. `crates/app/src/fonts` finds the fonts of the
   computer, `crates/core/src/fonts.rs` takes one out of a collection.
+- **Fonts in sketches.** Excalidraw numbers its own fonts and has a list of them
+  inside. `ui/src/lib/sketch/fonts.ts` adds all others there by name, so a text
+  says `"fontFamily": "Georgia"`, and `fonts` at the top of the sketch has the
+  typeface to that name. The panel comes from Excalidraw's own action for fonts,
+  with the list of the app in it. A note shows a sketch by its `preview`, put into
+  the page as shapes and words (`sketch/picture.ts`), because an SVG in an image
+  can't use fonts of the page. `npm run build` writes the styles for the fonts that
+  Excalidraw brings along.
 - **History** thins out with age: every version for two days, one an hour for a
   month, then one a day. Named and special versions stay.
 

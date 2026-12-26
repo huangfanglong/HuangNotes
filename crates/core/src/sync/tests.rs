@@ -453,19 +453,27 @@ async fn a_font_travels_with_the_notes_that_use_it() {
         let source = crate::FontSource { path, index: 0, weight: 400, italic: false };
         json!({ "name": name, "scale": 1, "files": a.add_font(name, &[source]).unwrap() })
     };
-    let (hand, print) = (style("Hand", b"hand"), style("Print", b"print"));
+    let (hand, print, drawn) = (style("Hand", b"hand"), style("Print", b"print"), style("Drawn", b"drawn"));
     a.set_meta(&id, json!({ "look": { "face": hand } }).as_object().unwrap()).unwrap();
     a.set_setting("typeface", &print).unwrap();
+    let sketch = json!({ "type": "sketch", "fonts": [drawn], "files": [drawn["files"][0]["file"]] });
+    a.create(crate::NewNote {
+        parent: ROOT.into(),
+        kind: "sketch".into(),
+        content: Some(sketch),
+        ..Default::default()
+    })
+    .unwrap();
     // Tried once, but nothing is set in it.
     let tried = style("Tried", b"tried");
     a.sync().await;
     b.sync().await;
 
     let has = |face: &Value| b.file(face["files"][0]["file"].as_str().unwrap()).unwrap().is_some_and(|f| f.here);
-    assert_eq!((has(&hand), has(&print), has(&tried)), (true, true, false));
+    assert_eq!([&hand, &print, &drawn, &tried].map(has), [true, true, true, false]);
     assert_eq!(b.note(&id).unwrap().meta["look"]["face"], hand);
     assert_eq!(b.setting("typeface").unwrap(), Some(print));
-    assert_eq!(b.fonts().unwrap().len(), 2);
+    assert_eq!(b.fonts().unwrap().len(), 3);
 
     // The text of a protected note is locked on the disk, its font is not.
     b.set_password("a long password").unwrap();

@@ -1,5 +1,5 @@
 /** Typefaces for texts: those that come with the app, and fonts from the user's computers. */
-import { call, desktop, mediaUrl } from './api';
+import { call, dataUrl, desktop, mediaUrl } from './api';
 
 export const FACES = {
   literata: { name: 'Literata', css: "'Literata Variable'", scale: 1 },
@@ -100,11 +100,63 @@ function fontFace(family: string, { file, weight, italic }: FontFile): FontFace 
 
 /** Tells the page about the files of a font. It gets each one when a text first needs it. */
 function stored(files: FontFile[]): string {
-  const family = `note font ${files.map(({ file }) => file.slice(0, 8)).join(' ')}`;
+  const family = `note-font-${files.map(({ file }) => file.slice(0, 8)).join('-')}`;
   if (!known.has(family) && typeof FontFace !== 'undefined') {
     known.set(family, files.map((file) => ({ file, font: fontFace(family, file) })));
   }
   return family;
+}
+
+/** A file with upright letters of a normal weight. */
+interface Letters {
+  family: string;
+  url: string;
+  /** Which letters it has, as styles say it. */
+  range: string;
+}
+
+const ALL = 'U+0-10FFFF';
+
+/** The files of a typeface that comes with the app. Only its styles know them. */
+function included(family: string): Letters[] {
+  const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules].map((rule) => ({ rule, base: sheet.href ?? location.href })));
+  return rules.flatMap(({ rule, base }) => {
+    if (!(rule instanceof CSSFontFaceRule)) return [];
+    const read = (name: string) => rule.style.getPropertyValue(name).replace(/^["']|["']$/g, '');
+    const [from = 400, to = from] = read('font-weight').split(' ').map(Number);
+    const url = /url\(["']?(.*?)["']?\)/.exec(read('src'))?.[1];
+    if (read('font-family') !== family || read('font-style') === 'italic' || from > 400 || to < 400 || !url) return [];
+    return [{ family, url: new URL(url, base).href, range: read('unicode-range') || ALL }];
+  });
+}
+
+function filesOf(face: Face): Letters[] {
+  const named = ({ css }: { css: string }) => included(css.slice(1, -1));
+  if (typeof face === 'string') return named(FACES[face]);
+  const upright = face.files.filter(({ italic }) => !italic);
+  const file = upright.find(({ weight: [from, to] }) => from <= 400 && to >= 400) ?? upright[0] ?? face.files[0];
+  if (!file) return named(substitute(face));
+  const own = { family: stored(face.files), url: mediaUrl(file.file), range: ALL };
+  return [...(face.loose ? included(`${substitute(face).name} Vietnamese`) : []), own];
+}
+
+function has(range: string, letter: string): boolean {
+  const code = letter.codePointAt(0)!;
+  return range.split(',').some((part) => {
+    const [from, to = from] = part.trim().slice(2).split('-').map((number) => parseInt(number, 16));
+    return code >= from! && code <= to!;
+  });
+}
+
+/** Styles that hold a typeface themselves, for a picture that is shown outside of the app. */
+export async function packedFace(face: Face, text: string): Promise<string> {
+  const files = filesOf(face).filter(({ range }) => [...text].some((letter) => has(range, letter)));
+  const rules = files.map(async ({ family, url, range }) => {
+    const response = await fetch(url);
+    if (!response.ok) return '';
+    return `@font-face { font-family: '${family}'; unicode-range: ${range}; src: url(${await dataUrl(await response.blob())}); }`;
+  });
+  return (await Promise.all(rules)).join('\n');
 }
 
 /** Asks once more for files that weren't on this device yet when a text needed them. */
@@ -113,6 +165,8 @@ export function retryFonts(): void {
     for (const style of styles.filter(({ font }) => font.status === 'error')) {
       document.fonts.delete(style.font);
       style.font = fontFace(family, style.file);
+      // A sketch draws its texts itself, so the page wouldn't know that they need it.
+      style.font.load().catch(() => {});
     }
   }
 }
