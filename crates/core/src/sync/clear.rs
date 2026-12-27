@@ -358,13 +358,15 @@ impl Session<'_> {
     /// Deletes packs with nothing left in them.
     async fn clear_packs(&self) -> Result<()> {
         let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
-        // Where another program carries the files, the new ones get a head start.
-        let ripe = now_ms() - self.remote.limits().settle as i64 * 1000;
+        // Where another program carries the files, the new ones get a head start. Everywhere
+        // else a pack goes at once, so it must not be spent a moment later than this.
+        let now = now_ms();
+        let ripe = now - self.remote.limits().settle as i64 * 1000;
         let gone = blocking(move || {
             lib.maintain(|db| {
                 db.execute(
                     "UPDATE objects SET spent = ? WHERE remote = ? AND done = 1 AND live = 0 AND bytes > 0 AND spent IS NULL",
-                    params![now_ms(), id],
+                    params![now, id],
                 )?;
                 Ok(())
             })?;
