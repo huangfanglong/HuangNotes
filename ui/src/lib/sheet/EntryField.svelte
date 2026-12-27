@@ -6,7 +6,6 @@
   keyboard or from an input method.
 -->
 <script lang="ts">
-  import { settings } from '../state/settings.svelte';
   import { press } from './keys';
   import { isFormula } from './lexer';
   import { copyCells, pasteFrom } from './transfer';
@@ -128,7 +127,7 @@
   aria-activedescendant={entry.open ? undefined : active}
   autocomplete="off"
   autocapitalize="off"
-  spellcheck={settings.all.spelling && !isFormula(text)}
+  spellcheck={view.spelling && !isFormula(text)}
   {oninput}
   {onkeydown}
   {onfocus}

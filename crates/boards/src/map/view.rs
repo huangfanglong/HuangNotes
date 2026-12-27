@@ -116,7 +116,7 @@ fn on_board(map: &RelationMap, id: Id<RelationMap>, w: &Window, items: &Items) -
 /// The field of a text that is being written.
 fn field(map: &RelationMap, id: Id<RelationMap>, w: &Window, at: Rect) -> El {
     let t = &w.theme;
-    lies(text_input(&map.field, text_style()), at)
+    let field = lies(text_input(&map.field, text_style()), at)
         .key(field_key(id))
         .label("Text on the map")
         .no_focus_ring()
@@ -129,7 +129,6 @@ fn field(map: &RelationMap, id: Id<RelationMap>, w: &Window, at: Rect) -> El {
         .color(t.ink)
         .caret(t.accent, t.selection())
         .outline(2.0, 1.0, t.accent)
-        .spellcheck(map.marks_words())
         .on_edit_opt(move |w: &mut Window| Some(&mut w.get_mut(id)?.field))
         .on_input_change(move |w: &mut Window, tx: &mut Tx| {
             act(id, w, tx, |map, _, _| map.map.write(&map.field.text));
@@ -143,7 +142,8 @@ fn field(map: &RelationMap, id: Id<RelationMap>, w: &Window, at: Rect) -> El {
             if !on {
                 finish_text(id, w, tx);
             }
-        })
+        });
+    map.mark_words(field)
 }
 
 /// The lines between the cards, below them, in one drawing.

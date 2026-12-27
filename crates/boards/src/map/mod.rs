@@ -23,7 +23,7 @@ use std::rc::Rc;
 use huangnotes_base::spelling::Spelling;
 use huangnotes_base::types::{Changes, GraphEdge};
 use huangnotes_base::{Id, Window, attempt, tasks, with};
-use rune::{TextEdit, Tx};
+use rune::{El, TextEdit, Tx};
 use serde_json::Value;
 
 use crate::board::glide::{Glide, Places};
@@ -126,11 +126,11 @@ impl RelationMap {
         self.spelling = spelling;
     }
 
-    /// Whether misspelled words are marked in the text that is being written.
-    fn marks_words(&self) -> bool {
+    /// Has the field of the text that is being written mark misspelled words.
+    fn mark_words(&self, field: El) -> El {
         let items = self.items();
-        let texts = items.texts.iter().filter(|one| !one.open).map(|one| &one.text);
-        self.spelling.covers(&self.field.text, texts.chain(items.cards.iter().map(|card| &card.name)))
+        let texts = items.texts.iter().filter(|one| !one.open).map(|one| &*one.text);
+        self.spelling.mark(field, &self.field.text, texts.chain(items.cards.iter().map(|card| &*card.name)))
     }
 
     /// The note was renamed.

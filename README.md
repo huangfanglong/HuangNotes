@@ -43,7 +43,8 @@ old one before you start this one on the same computer.
   the pointer comes near the left or right edge of the text. A double click on it
   goes back to the default.
 - Misspelled words are marked where Windows has a dictionary for the language of a
-  text, paragraph by paragraph. All others stay unmarked. "Check spelling" in
+  text, paragraph by paragraph. All others stay unmarked, and so do names such as
+  Nguyễn in the middle of an English text. "Check spelling" in
   Settings, Text switches the marks off everywhere, the one behind Aa for a note or
   a whole book. The page in a browser goes by the browser's own languages.
 - The list of typefaces has seven that come with the app and all fonts of the

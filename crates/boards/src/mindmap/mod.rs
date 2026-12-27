@@ -24,7 +24,7 @@ use std::rc::Rc;
 use huangnotes_base::spelling::{Spelling, around};
 use huangnotes_base::types::Changes;
 use huangnotes_base::{Id, Window, tasks, with};
-use rune::{LiveRegion, TextEdit, Tx};
+use rune::{El, LiveRegion, TextEdit, Tx};
 use serde_json::Value;
 
 use crate::board::glide::{Glide, Places};
@@ -141,12 +141,12 @@ impl Mindmap {
         self.spelling = spelling;
     }
 
-    /// Whether misspelled words are marked in the topic that is being written.
-    fn marks_words(&self) -> bool {
+    /// Has the field of the topic that is being written mark misspelled words.
+    fn mark_words(&self, field: El) -> El {
         let layout = self.layout();
         let texts: Vec<&str> = layout.topics.iter().map(|one| &*one.topic.text).collect();
         let place = layout.topics.iter().position(|one| one.id() == self.map.selected).unwrap_or(0);
-        self.spelling.covers(&self.field.text, around(&texts, place))
+        self.spelling.mark(field, &self.field.text, around(&texts, place).copied())
     }
 
     /// The note was renamed.

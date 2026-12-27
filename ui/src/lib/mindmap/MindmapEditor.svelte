@@ -33,9 +33,11 @@
     content: DocNode;
     version: number;
     readonly: boolean;
+    /** Misspelled words are marked. */
+    spelling: boolean;
     onedit: (read: () => DocNode) => void;
   }
-  let { content, version, readonly, onedit }: Props = $props();
+  let { content, version, readonly, spelling, onedit }: Props = $props();
 
   const changed = () => {
     // Topics fold in a note that can't be edited too, but that isn't kept.
@@ -254,6 +256,7 @@
       place={here}
       line={setting(here.topic, here.depth).line}
       {readonly}
+      {spelling}
       describedby={help}
       {oncommand}
       bind:focused

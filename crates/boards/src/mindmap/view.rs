@@ -113,7 +113,8 @@ fn field(mindmap: &Mindmap, id: Id<Mindmap>, w: &Window) -> El {
         return base.color(Color::TRANSPARENT).caret(Color::TRANSPARENT, Color::TRANSPARENT).without_field_menu();
     }
     let color = place.topic.color.and_then(|mark| t.marks.get(usize::from(mark) - 1).copied());
-    base.absolute(at.x as f32, at.y as f32)
+    let field = base
+        .absolute(at.x as f32, at.y as f32)
         .size(place.rect.width as f32, place.rect.height as f32)
         .origin(0.0, 0.0)
         .scale(port.view().k as f32)
@@ -126,8 +127,8 @@ fn field(mindmap: &Mindmap, id: Id<Mindmap>, w: &Window) -> El {
         .fill(color.unwrap_or(t.page))
         .color(t.ink)
         .caret(t.accent, t.selection())
-        .outline(2.0, 1.0, t.accent)
-        .spellcheck(mindmap.marks_words())
+        .outline(2.0, 1.0, t.accent);
+    mindmap.mark_words(field)
 }
 
 /// What of the board is in the window, and somewhat more.

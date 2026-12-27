@@ -1,7 +1,6 @@
 <!-- Text on a relation map that belongs to no note. -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import { settings } from '../state/settings.svelte';
   import type { Point } from './board/view';
   import { TEXT, type Setting } from './cards';
   import type { Text } from './map';
@@ -13,8 +12,9 @@
     at: Point;
     set: Setting;
     picked: boolean;
+    spelling: boolean;
   }
-  let { map, text, at, set, picked }: Props = $props();
+  let { map, text, at, set, picked, spelling }: Props = $props();
 
   const writing = $derived(map.writing?.id === text.id);
   /** The browser may break the lines differently while someone writes. */
@@ -62,7 +62,7 @@
     value={map.writing?.text}
     aria-label="Text on the map"
     rows="1"
-    spellcheck={settings.all.spelling}
+    spellcheck={spelling}
     {@attach open}
     {oninput}
     {onkeydown}

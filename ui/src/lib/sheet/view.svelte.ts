@@ -31,6 +31,8 @@ export class SheetView {
   revision = $state(0);
   selection = $state.raw<Selection>(at({ row: 0, col: 0 }));
   readonly = $state(false);
+  /** Misspelled words are marked in the fields. */
+  spelling = $state(false);
   /** The keys go to the grid. */
   focused = $state(false);
   /** Escape was pressed, so the next Tab leaves the sheet. */

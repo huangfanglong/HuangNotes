@@ -8,7 +8,6 @@
   import { tick } from 'svelte';
   import { clamp, toWindow } from '../graph/board/view';
   import type { Viewport } from '../graph/board/viewport.svelte';
-  import { settings } from '../state/settings.svelte';
   import { clipboard, topicsFrom } from './clipboard';
   import type { Placed } from './layout';
   import { look } from './looks';
@@ -21,6 +20,7 @@
     /** Height of a line. */
     line: number;
     readonly: boolean;
+    spelling: boolean;
     describedby: string;
     focused: boolean;
     /** Height the text needs where the browser breaks its lines differently. */
@@ -28,7 +28,7 @@
     /** Takes a key while nothing is written. True if it was a command. */
     oncommand: (event: KeyboardEvent) => boolean;
   }
-  let { map, viewport, place, line, readonly, describedby, focused = $bindable(), tall = $bindable(), oncommand }: Props = $props();
+  let { map, viewport, place, line, readonly, spelling, describedby, focused = $bindable(), tall = $bindable(), oncommand }: Props = $props();
 
   let field = $state.raw<HTMLTextAreaElement>();
   let composing = false;
@@ -149,7 +149,7 @@
   aria-describedby={describedby}
   autocomplete="off"
   autocapitalize="off"
-  spellcheck={settings.all.spelling}
+  spellcheck={spelling}
   {oninput}
   {onkeydown}
   {oncopy}

@@ -35,9 +35,11 @@
     content: DocNode;
     version: number;
     readonly: boolean;
+    /** Misspelled words are marked. */
+    spelling: boolean;
     onedit: (read: () => DocNode) => void;
   }
-  let { content, version, readonly, onedit }: Props = $props();
+  let { content, version, readonly, spelling, onedit }: Props = $props();
 
   /** Room between lines that connect the same two cards, enough for a label. */
   const SPACING = 28;
@@ -334,7 +336,7 @@
         />
       {/each}
       {#each texts as one (one.id)}
-        <FreeText {map} text={one.text} at={now(one)} set={one.set} picked={map.picked.has(one.id)} />
+        <FreeText {map} text={one.text} at={now(one)} set={one.set} picked={map.picked.has(one.id)} {spelling} />
       {/each}
       {#each lines as { id, edge, label } (id)}
         <RelationLabel {id} text={edge.label} sentence="{nameFor(edge.from)} {edge.label || 'related to'} {nameFor(edge.to)}" at={label} picked={id === map.relation} />

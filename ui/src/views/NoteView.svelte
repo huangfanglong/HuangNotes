@@ -25,6 +25,7 @@
     content: DocNode;
     version: number;
     readonly: boolean;
+    spelling: boolean;
     onedit: (read: () => DocNode) => void;
   }
   /** Each is fetched with the first note of its kind. */
@@ -159,7 +160,7 @@
           {const load = $derived(kind && TOOLS[kind])}
           {#if load}
             {#await load() then { default: Tool }}
-              <Tool content={session.content} version={session.version} readonly={note.trashed} {onedit} />
+              <Tool content={session.content} version={session.version} readonly={note.trashed} spelling={session.look.spelling} {onedit} />
             {:catch e}
               <p class="unknown">Part of the app couldn't be loaded. Close the window and open it again. {reason(e)}</p>
             {/await}

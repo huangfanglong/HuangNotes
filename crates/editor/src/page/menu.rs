@@ -4,8 +4,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use huangnotes_base::spelling::{self, Judged};
 use huangnotes_base::ui::menu::{At, Entry, Item};
-use huangnotes_base::{Id, Window, spelling, tasks};
+use huangnotes_base::{Id, Window, tasks};
 use rune::live::Wake;
 use rune::text::Affinity;
 use rune::{PointerEvent, Tx, spell};
@@ -19,26 +20,21 @@ use crate::commands::select_all;
 use crate::model::{Kind, MarkKind};
 use crate::select::Selection;
 
-/// How far around a text others are asked for its language, in pixels.
-const AROUND: f32 = 600.0;
-
-/// The texts between two heights of the page whose words are looked up.
-fn judged<'a>(part: &Text, flow: &'a Flow, (from, to): (f32, f32)) -> Vec<Found<'a>> {
+/// The texts between two heights of the page in which words are looked up.
+fn judged<'a>(part: &Text, flow: &'a Flow, (from, to): (f32, f32)) -> Vec<(Found<'a>, Judged)> {
     let mut all = Vec::new();
     let setting = &part.setting;
     if !setting.look.spelling || part.is_readonly() {
-        return all;
+        return Vec::new();
     }
     flow.texts(from, to, &mut |found| {
         if found.block.node.kind() != Kind::CodeBlock {
             all.push(found);
         }
     });
-    let texts: Vec<Rc<str>> = all.iter().map(|found| found.words.shown.whole().text.clone()).collect();
-    let is_judged = |at: usize| spelling::covers(&texts[at], spelling::around(&texts, at), setting.language.as_deref());
-    let mut places = 0..texts.len();
-    all.retain(|_| places.next().is_some_and(is_judged));
-    all
+    let texts: Vec<Rc<str>> = all.iter().map(|found: &Found| found.words.shown.whole().text.clone()).collect();
+    let judged = spelling::judged(&texts, setting.language.as_deref());
+    all.into_iter().zip(judged).filter(|(_, judged)| !judged.is_empty()).collect()
 }
 
 /// The words between two heights of the page that aren't in the dictionary. Those that
@@ -48,9 +44,11 @@ pub(super) fn wrong(part: &Text, flow: &Flow, range: (f32, f32)) -> Vec<(Range<u
     let wake: Arc<Wake> = Wake::new(tasks::redraw());
     // A word that is being written isn't wrong yet.
     let caret = part.state.selection().cursor().filter(|_| part.focused && part.writing);
-    for found in judged(part, flow, range) {
+    for (found, judged) in judged(part, flow, range) {
         let shown = found.words.shown.whole();
-        for (from, to) in spell::misspelled(&shown.text, Some(&wake)).iter() {
+        for (from, to) in
+            spell::misspelled(&shown.text, Some(&wake)).iter().filter(|(from, to)| judged.counts(*from, *to))
+        {
             let (from, to) = (found.start + shown.at(*from), found.start + shown.at(*to));
             if caret.is_none_or(|caret| caret < from || caret > to) {
                 all.push((from..to, More::Wrong));
@@ -64,10 +62,14 @@ pub(super) fn wrong(part: &Text, flow: &Flow, range: (f32, f32)) -> Vec<(Range<u
 fn wrong_at(part: &Text, pos: usize) -> Option<(String, usize, usize)> {
     let flow = part.flow.borrow();
     let here = flow.text_at(pos)?;
-    let near = judged(part, &flow, (here.y - AROUND, here.y + AROUND));
-    let found = near.iter().find(|found| found.start == here.start)?;
+    // The same texts as when the page was drawn, so that it is a word that is marked there.
+    let near = judged(part, &flow, part.drawn.get());
+    let (found, judged) = near.iter().find(|(found, _)| found.start == here.start)?;
     let shown = found.words.shown.whole();
     let (from, to) = spell::misspelled_at(&shown.text, shown.place(pos - found.start))?;
+    if !judged.counts(from, to) {
+        return None;
+    }
     let place = |at: usize| found.start + shown.at(at);
     Some((shown.text[from..to].to_owned(), place(from), place(to)))
 }
@@ -205,7 +207,10 @@ mod tests {
             let kind = if text.starts_with("fn ") { "codeBlock" } else { "paragraph" };
             json!({ "type": kind, "content": [{ "type": "text", "text": text }] })
         });
-        let doc = json!({ "type": "doc", "content": paragraphs.collect::<Vec<_>>() });
+        start_with(json!({ "type": "doc", "content": paragraphs.collect::<Vec<_>>() }), change)
+    }
+
+    fn start_with(doc: serde_json::Value, change: impl FnOnce(&mut Setting)) -> Runtime<Window> {
         let mut setting = plain_setting(Look {
             face: Face::default(),
             size: 19.0,
@@ -242,10 +247,31 @@ mod tests {
 
     #[test]
     fn words_are_marked_only_where_there_is_a_dictionary() {
-        let all = [VIETNAMESE, "Ha ha!", ENGLISH, "Vorrun!", "fn main() {}", VIETNAMESE];
-        assert_eq!(marked(&start(&all, |_| {})), [2, 3]);
+        assert_eq!(marked(&start(&[VIETNAMESE, "Ha ha!", ENGLISH], |_| {})), [2]);
+        let all = [ENGLISH, "Vorrun!", "fn main() {}", ENGLISH];
+        assert_eq!(marked(&start(&all, |_| {})), [0, 1, 3]);
         assert_eq!(marked(&start(&all, |setting| setting.look.spelling = false)), [0; 0]);
         assert_eq!(marked(&start(&all, |setting| setting.readonly = true)), [0; 0]);
+        // A name with letters of another language isn't a mistake.
+        assert_eq!(marked(&start(&["Tuấn came.", ENGLISH, "“OK.”"], |_| {})), [1, 2]);
+    }
+
+    #[test]
+    fn only_what_is_in_view_of_a_long_list_is_looked_at() {
+        let items = (0..3000).map(|i| {
+            let words =
+                json!([{ "type": "paragraph", "content": [{ "type": "text", "text": format!("Vorrun {i} left.") }] }]);
+            json!({ "type": "listItem", "content": words })
+        });
+        let list = json!({ "type": "bulletList", "content": items.collect::<Vec<_>>() });
+        let rt = start_with(json!({ "type": "doc", "content": [list] }), |_| {});
+        let part = rt.state.get(*rt.state.the::<Id<Text>>()).unwrap();
+        let (from, to) = part.drawn.get();
+        assert!(part.height() > 20.0 * to);
+        let flow = part.flow.borrow();
+        let judged = judged(part, &flow, (from, to));
+        let highest = judged.iter().map(|(found, _)| found.y).fold(0.0, f32::max);
+        assert!((20..300).contains(&judged.len()) && highest <= to, "{} down to {highest}", judged.len());
     }
 
     #[test]

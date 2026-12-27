@@ -150,6 +150,7 @@ fn misspelled_words_are_marked_in_every_kind_of_note() {
     for kind in ["sheet", "mindmap", "map"] {
         assert!(marks_words(&mut desk, "root", kind, wrong), "{kind}");
         assert!(!marks_words(&mut desk, "root", kind, other), "{kind}: there is no dictionary for it");
+        assert!(!marks_words(&mut desk, "root", kind, "Hương recieved it"), "{kind}: a name isn't a mistake");
         assert!(!marks_words(&mut desk, &quiet, kind, wrong), "{kind}: the book doesn't want it");
         change(&mut desk.rt.state, |all| all.spelling = false);
         assert!(!marks_words(&mut desk, "root", kind, wrong), "{kind}: nobody wants it");

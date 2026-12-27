@@ -15,9 +15,11 @@
     content: DocNode;
     version: number;
     readonly: boolean;
+    /** Misspelled words are marked. */
+    spelling: boolean;
     onedit: (read: () => DocNode) => void;
   }
-  let { content, version, readonly, onedit }: Props = $props();
+  let { content, version, readonly, spelling, onedit }: Props = $props();
 
   const id = $props.id();
   const view = untrack(() => new SheetView(content, readonly, (read) => onedit(read)));
@@ -25,6 +27,7 @@
   let seen = untrack(() => version);
   $effect.pre(() => {
     view.readonly = readonly;
+    view.spelling = spelling;
     if (version === seen) return;
     seen = version;
     untrack(() => view.load(content));

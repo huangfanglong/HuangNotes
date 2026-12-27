@@ -11,7 +11,7 @@ const content = {
   frozenRows: 1,
   frozenColumns: 1,
 };
-const draw = (props: object) => render(SheetEditor, { props: { content, version: 1, readonly: false, onedit: () => {}, ...props } }).body;
+const draw = (props: object) => render(SheetEditor, { props: { content, version: 1, readonly: false, spelling: true, onedit: () => {}, ...props } }).body;
 
 it('draws the grid with its roles', () => {
   const html = draw({});

@@ -121,11 +121,10 @@ pub fn field(s: &Scene, place: Place, font: TextStyle) -> El {
     let Scene { sheet, t, id } = *s;
     let entry = &sheet.entry;
     let edit = if place == Place::Cell { &entry.over } else { &entry.bar };
-    text_input(edit, font)
+    let field = text_input(edit, font)
         .key(field_key(id, place))
         .read_only(sheet.is_readonly())
         .return_inserts_newline(true)
-        .spellcheck(!is_formula(&edit.text) && sheet.spelling.covers(&edit.text, sheet.near()))
         .no_focus_ring()
         .color(t.ink)
         .caret(t.accent, t.selection())
@@ -140,7 +139,8 @@ pub fn field(s: &Scene, place: Place, font: TextStyle) -> El {
             false
         })
         .on_input_key(move |w: &mut Window, event: &KeyEvent, tx: &mut Tx| on_key(id, place, w, event, tx))
-        .on_focus_change(move |w: &mut Window, on: bool, tx: &mut Tx| focus_changed(id, w, place, on, tx))
+        .on_focus_change(move |w: &mut Window, on: bool, tx: &mut Tx| focus_changed(id, w, place, on, tx));
+    if is_formula(&edit.text) { field } else { sheet.spelling.mark(field, &edit.text, sheet.near()) }
 }
 
 /// Moves the field over a cell along with the grid: both ways, or not across, not down, or

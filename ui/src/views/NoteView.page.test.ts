@@ -6,6 +6,7 @@ import type { Changes, DocNode, Meta, Note } from '../lib/types';
 const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../lib/api', async (original) => ({ ...(await original<typeof import('../lib/api')>()), call: core.call }));
 
+import { standIns } from '../lib/sketch/testing';
 import { library } from '../lib/state/library.svelte';
 import { sessions, type NoteSession } from '../lib/state/session.svelte';
 import { Pane } from '../lib/state/workspace.svelte';
@@ -63,10 +64,10 @@ beforeAll(() => {
 });
 
 /** Opens the page of a note and returns its editor, which has to stay the same one. */
-async function open(title: string, content: DocNode): Promise<Editor> {
+async function open(title: string, content: DocNode, more: Partial<Note> = {}): Promise<Editor> {
   note = {
     id: 'n', kind: 'text', title, meta: {}, content, hash: 'h', places: [[]], createdAt: 1, editedAt: 1,
-    words: 0, chars: 0, protected: false, locked: false, trashed: false,
+    words: 0, chars: 0, protected: false, locked: false, trashed: false, ...more,
   };
   session = sessions.use(note.id);
   await vi.waitUntil(() => session.note);
@@ -149,5 +150,33 @@ describe('what is typed stays', () => {
     await session.flush();
     expect(textOf(note.content!)).toBe('One line. Typed here.\nFrom another device.');
     expect(pane.editor).toBe(editor);
+  });
+});
+
+describe('misspelled words', () => {
+  beforeAll(standIns);
+  const inBook = (spelling: boolean): Note['places'] => [
+    [{ id: 'b', title: 'Book', kind: 'book', hasChildren: true, icon: null, color: null, outside: false, look: { spelling } }],
+  ];
+  /** Whether the fields for texts have them marked. */
+  const marks = () => [...document.querySelectorAll('textarea:not(.title)')].map((one) => one.getAttribute('spellcheck'));
+
+  it.each([
+    ['sheet', 2],
+    ['mindmap', 1],
+    ['map', 1],
+  ] as const)('are marked in a %s as its book wants it', async (kind, fields) => {
+    const content = kind === 'map' ? { type: 'map', texts: [{ id: 't', text: 'Words', x: 0, y: 0 }] } : { type: kind };
+    await open('A note', content as unknown as DocNode, { kind, places: inBook(false) });
+    if (kind === 'map') {
+      const words = await vi.waitUntil(() => document.querySelector('[data-item="t"]'));
+      words.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    }
+    await vi.waitUntil(() => marks().length === fields);
+    expect(marks()).toEqual(Array(fields).fill('false'));
+    note = { ...note, places: inBook(true) };
+    await session.load();
+    flushSync();
+    expect(marks()).toEqual(Array(fields).fill('true'));
   });
 });
