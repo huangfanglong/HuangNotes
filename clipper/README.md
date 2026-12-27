@@ -54,7 +54,7 @@ The settings open after the first installation.
 | `src/lib` | Connection, settings, pictures and their limits. |
 | `src/background.js` | Saving, for the popup and the context menu. |
 | `src/popup.*`, `src/options.*` | The two windows. `style.css` has the colours of the app. |
-| `icon` | The drawing, and its PNG files at four sizes. |
+| `icon` | The icon of the app at four sizes. |
 
 ## Tests
 

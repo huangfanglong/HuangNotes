@@ -1,155 +1,106 @@
-# HuangNotes
+<p align="center">
+  <img src="native/icon.svg" width="140" alt="The character 黃 in seal script, and a pencil">
+</p>
 
-Notes in a tree, for collections of any size. Any note can hold other notes and
-be in several places at once. Besides texts there are spreadsheets, mind maps,
-sketches and relation maps, and books for writing novels. It runs as a desktop
-app and, if you want, on your own server. Devices sync through your own Telegram
-account, Proton Mail, a HuangNotes server or a shared folder. Everything is
-encrypted before it leaves a device.
+<h1 align="center">HuangNotes</h1>
 
-## Run it
+<p align="center">An app for novel-writing, research-making, note-taking.</p>
 
-The desktop app needs [Rust](https://rustup.rs), which gets the version named in
-`rust-toolchain.toml` by itself, and on Windows the Visual Studio Build Tools.
+HuangNotes keeps your notes in a tree. Any note can hold other notes, and the same
+note can appear in several places. Besides text there are spreadsheets, mind maps,
+sketches and maps of how notes relate, and a note can be a whole book with its
+chapters. It is made for big collections, 100,000 notes and more.
+
+It runs on your own computer. If you use more than one, they stay in sync through
+OneDrive, Telegram, Proton Mail, a shared folder or a server of your own. Your notes
+are encrypted before they leave your computer.
+
+## Getting started
+
+There is no installer yet, so you build the app yourself. Install
+[Rust](https://rustup.rs) and the Visual Studio Build Tools, then run this in the
+project's folder:
 
 ```
-cargo run -p huangnotes-native                # start the app from source
-cargo build --release -p huangnotes-native    # target/release/HuangNotes.exe
+cargo build --release -p huangnotes-native
 ```
 
-It is one file that needs nothing else but Windows and can be copied to another PC.
-WebView2, which Windows 11 has, is used for printing only. The interface is written in
-Rust with [Rune](docs/rune.md). It has only been tried on Windows so far.
+That makes a single file, `target/release/HuangNotes.exe`, which you can copy to other
+Windows PCs. The app hasn't been tried on macOS or Linux.
 
-The version before was made with Tauri. This one opens the library that it left, and
-computers that still have it go on syncing. The two don't notice each other, so close the
-old one before you start this one on the same computer.
+It opens the notes of the older version, made with Tauri, and syncs with computers
+that still have it. Just don't run both at once on the same computer.
 
 ## Notes
 
-- The bar at the left makes a new note, searches, goes to a note by its title and
-  lists the recent ones. Below are sync, dark or light, trash and settings.
-- A note that holds others lists them below its text. "Also show it in" in its
-  menu puts it in a second place, "Show only this branch" narrows the tree to it.
-- A new note, spreadsheet, map or sketch starts from the + above the tree, from
-  the + that appears on a line of it (inside that note), or from a right click
-  anywhere in the tree.
-- Notes open in tabs, which come back at the next start. Ctrl+click or the middle
-  button opens one behind, Ctrl+T, Ctrl+W and Ctrl+Tab work as in a browser. The
-  menu of a note also opens it beside the one that is there.
-- Settings, Text says how texts look: typeface, size, spacing and the page width,
-  up to the whole window. The button Aa above a note sets that note alone, or a
-  whole book. The page width can also be dragged: a line with a grip shows when
-  the pointer comes near the left or right edge of the text. A double click on it
-  goes back to the default.
-- Misspelled words are marked where Windows has a dictionary for the language of a
-  text, paragraph by paragraph. All others stay unmarked, and so do names such as
-  Nguyễn in the middle of an English text. "Check spelling" in
-  Settings, Text switches the marks off everywhere, the one behind Aa for a note or
-  a whole book. The page in a browser goes by the browser's own languages.
-- The list of typefaces has seven that come with the app and all fonts of the
-  computer. A font you choose is stored with your notes and syncs with them, so
-  devices without it show it as well. Fonts whose maker forbids copies stay where
-  they are; elsewhere one of the seven stands in for them. A page in a browser
-  isn't told which fonts a computer has and offers the seven and yours.
-- The texts of a sketch have the same list, with four more that were made for
-  drawings. Choose one in the panel that shows when a text is selected or the text
-  tool is active. Other notes show the sketch in its fonts, and pictures exported
-  from its menu contain them.
-- A frame in a sketch (key F) fits itself around what you draw it around: exactly
-  around pictures, with a margin around everything else. A click on a picture or a
-  text is enough. It stays that way when they change, and moves with a picture that
-  fills it. Give it another size by hand, or switch off "Fit to contents" in the
-  panel, and it keeps that. Its colour and thickness are there as well.
-- In a text, `/` inserts a picture, video, list, table, footnote, sheet, mind map
-  or sketch. `@` links another note. Markdown works while typing and pasting.
-  Settings, Shortcuts lists the rest.
-- A version is kept every ten minutes of writing, before every large cut and
-  whenever you press Ctrl+S. The side panel's History compares and restores.
-- Import reads Word, EPUB, Markdown, HTML and plain text, and folders of them.
-  Export writes the same and, for a spreadsheet, CSV, for a mind map, SVG. For
-  PDF, print from the reading view.
+- The + above the tree makes a new note, spreadsheet, map or sketch. The + on a line
+  of the tree puts it inside that note.
+- "Also show it in", in a note's menu, puts the note in a second place. "Show only
+  this branch" hides the rest of the tree.
+- Notes open in tabs, as in a browser, and two can sit side by side.
+- Type `/` for pictures, videos, tables, footnotes and more, and `@` to link another
+  note. Markdown works too.
+- Aa above a note changes its font, size, spacing and page width, or those of a whole
+  book. You can also drag the edge of the text to make the page wider.
+- You can use any font on your computer. It syncs along with your notes, unless its
+  maker doesn't allow copies.
+- Spelling is checked in the languages Windows has a dictionary for. You can switch it
+  off for a note, a book or everything.
+- Frames in sketches fit themselves to the picture or text inside.
+- Older versions are kept while you write. History, at the side, compares them and
+  brings them back. Ctrl+S keeps one right away.
+- A note protected with a password is encrypted on your computer too.
+- You can import and export Word, EPUB, Markdown, HTML and plain text. For a PDF,
+  print from the reading view.
 
 ## Books
 
-- A book is a note whose children, in the order of the tree, are its chapters.
-  Chapters can hold scenes, and parts can hold chapters.
-- Notes marked "Keep out of the manuscript" (people, places, research) stay in
-  the book's tree but out of its word count and its exports.
-- The strip above a chapter is the whole manuscript: a piece for each chapter, as
-  long as the chapter, darker the more finished it is.
-- A book can also be exported as Word in the format that agents and publishers
-  ask for.
+A book is a note, and the notes inside it are its chapters, in the order of the tree.
+Chapters can hold scenes, and parts can hold chapters.
+
+Mark notes on people, places and research with "Keep out of the manuscript". They stay
+with the book, but aren't counted or exported.
+
+The strip above a chapter shows the whole book, one piece for each chapter. The longer
+the chapter, the longer its piece, and the more finished it is, the darker.
+
+For agents and publishers there is an export to Word in the format they ask for.
 
 ## Sync
 
-The first device chooses a passphrase. Every other device signs in to the same
-place and enters it once. Nobody can recover the passphrase.
+Choose where to sync in Settings, Sync. On the first computer you make up a passphrase,
+on the others you enter it once. If one of those asks whether it is your first, answer
+"No, another one already does". Keep the passphrase safe, because nobody can recover it.
 
-**OneDrive.** The simplest way on Windows, where OneDrive is already there.
-Choose it in Settings, Sync: HuangNotes finds the folder that OneDrive keeps on
-the computer and puts its encrypted files into `HuangNotes` in it. OneDrive
-carries them to your other computers, which have to be signed in to the same
-Microsoft account. On the second one say that another computer already syncs
-there: HuangNotes then waits until the files have arrived and asks for the
-passphrase. A free account has 5 GB, shared with everything else in OneDrive and
-with attachments in Outlook. OneDrive has to be running on each computer, which
-it does from the start unless you switched that off; HuangNotes says so if it
-isn't. The cloud at the lower left gets its check mark when OneDrive has
-uploaded everything, so that you know when the computer can be switched off.
-Resting the pointer on it, or Settings, Sync, tells how much is left.
+- **OneDrive** is the easiest, because Windows already has it. Use the same Microsoft
+  account on all computers. 5 GB are free, shared with your other files there.
+- **Telegram** keeps your notes in a private channel of your own account and has no size
+  limit. You first need an `api_id` and an `api_hash` from
+  [my.telegram.org](https://my.telegram.org), under API development tools. Telegram
+  [watches accounts](https://core.telegram.org/api/obtaining_api_id) that sign in
+  through other apps and may close one, so don't make it your only backup.
+- **Proton Mail** needs [Proton Mail Bridge](https://proton.me/mail/bridge) on each
+  computer, which is part of the paid plans. Other mailboxes with IMAP work too.
+- **A folder** that reaches your other computers: through Proton Drive or Syncthing, on
+  a network drive or on a USB stick.
+- **Your own server**, see below.
 
-**Telegram.** Telegram wants every program to identify itself, so create an app
-at [my.telegram.org](https://my.telegram.org) under API development tools and
-enter its `api_id` and `api_hash` in Settings, Sync. HuangNotes then makes a
-private channel in your account and stores the library there. Files of any size
-work; they travel in parts. Telegram says that it
-[observes all accounts](https://core.telegram.org/api/obtaining_api_id) that
-sign in through unofficial programs. If it closed yours, your notes would still
-be on your devices, but don't make Telegram your only backup.
+Once the cloud at the lower left has a check mark, everything is uploaded and you can
+switch the computer off.
 
-**Proton Mail.** Other programs reach Proton Mail only through
-[Proton Mail Bridge](https://proton.me/mail/bridge), which needs a paid plan and
-has to run on each computer that syncs. Enter the IMAP user name and password
-that Bridge shows. The library is stored as messages in a folder called
-HuangNotes and counts towards your Proton storage. Any other IMAP mailbox works
-too.
+If you change different paragraphs of a note on two computers, both changes stay. If you
+change the same words, the later change stays in the text and the other one goes to the
+note's history.
 
-**Without a paid Proton plan**, choose OneDrive, or Folder and point it at a folder
-that Proton Drive's own app keeps in sync. Syncthing, a network share or a USB stick
-work the same way.
+Deleted notes stay in the trash for 15 days. After that they are gone everywhere, with
+their history and pictures, so you never have to tidy up by hand.
 
-**Your own server.** See below. It stores encrypted objects and can't read them
-unless you also open the library on the server itself.
+If you set up two computers as if each were the first, they have separate notes.
+HuangNotes tells you, and Settings, Sync joins them without losing any.
 
-**Two libraries in one place.** If a computer is connected as the first one
-although another already syncs there, each has a library of its own, and neither
-shows the notes of the other. HuangNotes notices that. The computer that came
-later says that notes of another one are waiting; Settings, Sync brings the two
-together there, with the passphrase of the other computer. The notes of both are
-kept.
+## Your own server
 
-If two devices change different paragraphs of a note while apart, both changes
-stay. If they change the same words, the later version stays in the text and the
-other one goes to the note's history.
-
-**Deleted notes.** What you delete stays in the trash for 15 days, and every
-device can take it out again. After that, or when you empty the trash yourself,
-it is deleted for good in all sync places, with its history, pictures and
-videos, and you never have to tidy up there. The trash empties itself only while
-all your sync places can be reached, because another device may have taken
-something out. In OneDrive and other folders the text follows an hour after the
-pictures, because the files that take its place get a head start. OneDrive keeps
-deleted files in its recycle bin for up to 30 days and counts them until then;
-when many go at once, it may ask whether you meant it. A note that you moved out
-of a folder stays where it is, even if another device deletes that folder before
-it has heard. If you had written in a note, moved it or taken it out of the
-trash, and another device deletes it for good without knowing, it is kept as a
-new note.
-
-If files are deleted there by hand, HuangNotes stores them again.
-
-## Server
+With a server you can write in a browser, and your computers can sync through it.
 
 ```
 npm install
@@ -159,46 +110,50 @@ target/release/huangnotes-server password --data /srv/huangnotes
 target/release/huangnotes-server --data /srv/huangnotes --listen 127.0.0.1:8470
 ```
 
-Open it in a browser to write there. For each desktop app that should sync
-through it, make a token under Settings, Devices, and enter the server's address
-and the token in the app. Put a reverse proxy with HTTPS in front before opening
-it to a network; the desktop app refuses plain HTTP to public addresses.
+The fourth line sets your password, the last one starts the server. To connect a
+computer, make a token in the browser under Settings, Devices, and enter it in the app
+with the server's address. If the server can be reached from the internet, it needs
+HTTPS in front of it.
+
+What your computers sync is encrypted, and the server can't read it unless you also open
+your notes there in the browser.
 
 ## Web clipper
 
+This browser extension saves pages, pictures and quotes to your notes.
+
 ```
+npm install
 npm run clipper
 ```
 
-Then add the extension from `clipper/dist`: in Chrome, Edge or Brave open
-`chrome://extensions`, turn on developer mode and load `clipper/dist/chrome`; in
-Firefox open `about:debugging` and load `clipper/dist/firefox/manifest.json`,
-which Firefox forgets when it closes. Turn the clipper on in the app under
-Settings, Web clipper, and copy its code into the extension.
-[clipper/README.md](clipper/README.md) has the details.
+- **Chrome, Edge, Brave:** open `chrome://extensions`, turn on developer mode and load
+  `clipper/dist/chrome`.
+- **Firefox:** open `about:debugging` and load `clipper/dist/firefox/manifest.json`.
+  Firefox forgets it when you close it.
 
-## Where things are
+Then turn the clipper on in the app, in Settings, Web clipper, and copy its code into
+the extension. [clipper/README.md](clipper/README.md) has more.
 
-| | Windows | macOS | Linux |
-|---|---|---|---|
-| Library | `%LOCALAPPDATA%\com.huangfanglong.huangnotes` | `~/Library/Application Support/com.huangfanglong.huangnotes` | `~/.local/share/com.huangfanglong.huangnotes` |
+## Where your notes are
 
-`library/library.db` holds all notes, `library/files` pictures, videos and fonts,
-`library/backups` a daily copy of the notes. Set `HUANGNOTES_DATA` to keep all of
-it somewhere else.
+They are in `%LOCALAPPDATA%\com.huangfanglong.huangnotes\library`: the notes in
+`library.db`, pictures, videos and fonts in `files`, and daily copies of the notes in
+`backups`. To keep them somewhere else, set `HUANGNOTES_DATA` to another folder.
 
-What is encrypted: everything sent to a sync place, always; and on this device
-the notes you protect, with their titles, history and pictures. Other notes are
-readable to anyone who can read the library folder.
+Everything you sync is encrypted. On your own computer only protected notes are, so
+anyone who can open that folder can read the others.
 
-## Develop
+## Working on the code
 
 ```
-cargo test               # everything in Rust
-npm run dev              # the page of the server, needs one on port 8470
-npm run check            # types of the page and the clipper
-npm test                 # their tests
+cargo run -p huangnotes-native    # start the app
+cargo test                        # test everything in Rust
+npm run dev                       # the server's page, needs a server on port 8470
+npm run check                     # check the types of the page and the clipper
+npm test                          # test both
 ```
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
+[docs/rune.md](docs/rune.md) how the app's interface is made, and
 [DESIGN.md](DESIGN.md) how it looks and why.
