@@ -9,15 +9,21 @@ encrypted before it leaves a device.
 
 ## Run it
 
-You need [Rust](https://rustup.rs) 1.94 or newer, [Node](https://nodejs.org) 22
-or newer, and the [system packages Tauri asks for](https://v2.tauri.app/start/prerequisites/)
-(on Windows: Visual Studio Build Tools and WebView2, which Windows 11 has).
+The desktop app needs [Rust](https://rustup.rs), which gets the version named in
+`rust-toolchain.toml` by itself, and on Windows the Visual Studio Build Tools.
 
 ```
-npm install
-npm run desktop          # start the app from source
-npm run desktop:build    # make an installer in target/release/bundle
+cargo run -p huangnotes-native                # start the app from source
+cargo build --release -p huangnotes-native    # target/release/HuangNotes.exe
 ```
+
+It is one file that needs nothing else but Windows and can be copied to another PC.
+WebView2, which Windows 11 has, is used for printing only. The interface is written in
+Rust with [Rune](docs/rune.md). It has only been tried on Windows so far.
+
+The version before was made with Tauri. This one opens the library that it left, and
+computers that still have it go on syncing. The two don't notice each other, so close the
+old one before you start this one on the same computer.
 
 ## Notes
 
@@ -141,6 +147,7 @@ If files are deleted there by hand, HuangNotes stores them again.
 ## Server
 
 ```
+npm install
 npm run build
 cargo build --release -p huangnotes-server
 target/release/huangnotes-server password --data /srv/huangnotes
@@ -182,10 +189,10 @@ readable to anyone who can read the library folder.
 ## Develop
 
 ```
-npm run dev              # interface in a browser, needs a server on port 8470
-npm run check            # types
-npm test                 # interface and clipper tests
-cargo test               # core, converters, bridges, server
+cargo test               # everything in Rust
+npm run dev              # the page of the server, needs one on port 8470
+npm run check            # types of the page and the clipper
+npm test                 # their tests
 ```
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,

@@ -1,14 +1,12 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { actions } from '../lib/commands';
-  import { frameless } from '../lib/frame.svelte';
   import { library } from '../lib/state/library.svelte';
   import { VIEWS, workspace, type Tab } from '../lib/state/workspace.svelte';
   import Icon from '../lib/ui/Icon.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
   import { openMenu } from '../lib/ui/menu.svelte';
   import { tip } from '../lib/ui/tip.svelte';
-  import WindowButtons from './WindowButtons.svelte';
 
   /** `ontree` is there on a narrow window, where the tree lies over the page. */
   let { ontree }: { ontree?: () => void } = $props();
@@ -66,8 +64,8 @@
       { label: 'Close the others', disabled: !others.length, run: shut(others) },
       { label: 'Close those to the right', disabled: !after.length, run: shut(after) },
       'line',
-      { label: actions.newTab.label, icon: 'plus', shortcut: actions.newTab.shortcut, run: actions.newTab.run },
-      { label: actions.reopenTab.label, icon: actions.reopenTab.icon, shortcut: actions.reopenTab.shortcut, disabled: !workspace.reopens, run: actions.reopenTab.run },
+      { label: actions.newTab.label, icon: 'plus', run: actions.newTab.run },
+      { label: actions.reopenTab.label, icon: actions.reopenTab.icon, disabled: !workspace.reopens, run: actions.reopenTab.run },
     ]);
   }
 
@@ -83,7 +81,7 @@
   }
 </script>
 
-<header data-shell data-tauri-drag-region>
+<header data-shell>
   {#if ontree}<IconButton icon="list" label="Show the tree" onclick={ontree} />{/if}
   <div
     bind:this={list}
@@ -124,9 +122,7 @@
       </div>
     {/each}
   </div>
-  <IconButton icon="plus" label={actions.newTab.label} shortcut={actions.newTab.shortcut} size={16} onclick={actions.newTab.run} />
-  <span class="space" data-tauri-drag-region></span>
-  {#if frameless}<WindowButtons />{/if}
+  <IconButton icon="plus" label={actions.newTab.label} size={16} onclick={actions.newTab.run} />
 </header>
 
 <style>
@@ -244,11 +240,6 @@
   header > :global(button) {
     align-self: end;
     margin: 0 4px 3px;
-  }
-  .space {
-    flex: 1;
-    min-width: 72px;
-    height: 100%;
   }
   @media print {
     header {

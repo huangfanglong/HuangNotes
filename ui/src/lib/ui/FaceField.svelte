@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FACES, faceCss, faceName, fonts, ownFace, sameFace, type Face, type Installed, type OwnFace } from '../faces';
+  import { FACES, faceCss, faceName, sameFace, usedFonts, type Face, type OwnFace } from '../faces';
   import { attempt } from '../state/toasts.svelte';
   import Icon from './Icon.svelte';
 
@@ -21,9 +21,6 @@
   interface Entry {
     face: Face;
     name: string;
-    native?: string;
-    /** On this computer only, so far. */
-    font?: Installed;
   }
 
   const id = $props.id();
@@ -31,12 +28,10 @@
   let box = $state<HTMLElement>();
   let list = $state<HTMLElement>();
   let open = $state(false);
-  let busy = $state(false);
   let query = $state('');
   let at = $state(-1);
   /** The line that shows in the text. A search moves the highlight without that. */
   let shown = -1;
-  let installed = $state.raw<Installed[]>([]);
   let used = $state.raw<OwnFace[]>([]);
   /** The one in use when the list was opened, whatever is tried out meanwhile. */
   let before = $state.raw<Face | null>(null);
@@ -49,25 +44,20 @@
   ]);
 
   const groups = $derived.by(() => {
-    const here = new Set(installed.map((font) => font.name));
     const words = query.trim().toLowerCase();
-    const fits = ({ name, native }: Entry) => name.toLowerCase().includes(words) || !!native?.toLowerCase().includes(words);
     const all: { label: string; entries: Entry[] }[] = [
       { label: 'Included', entries: included },
-      { label: 'From your other devices', entries: used.filter((own) => !here.has(own.name)).map((own) => ({ face: own, name: own.name })) },
-      {
-        label: 'On this computer',
-        entries: installed.map((font) => ({ face: ownFace(font), name: font.name, native: font.native, font })),
-      },
+      { label: 'From your other devices', entries: used.map((own) => ({ face: own, name: own.name })) },
     ];
+    const fits = ({ name }: Entry) => name.toLowerCase().includes(words);
     return all.map((group) => ({ ...group, entries: group.entries.filter(fits) })).filter((group) => group.entries.length);
   });
   const entries = $derived(groups.flatMap((group) => group.entries));
 
   async function load() {
-    const found = await attempt(() => Promise.all([fonts.installed(), fonts.used()]));
+    const found = await attempt(usedFonts);
     if (!found) return;
-    [installed, used] = found;
+    used = found;
     if (!query) at = entries.findIndex((entry) => now && sameFace(entry.face, now));
     requestAnimationFrame(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'center' }));
   }
@@ -126,13 +116,10 @@
     timer = setTimeout(() => ontry(entries[index]?.face ?? null), after);
   }
 
-  async function choose(entry: Entry | undefined) {
-    if (!entry || busy) return;
+  function choose(entry: Entry | undefined) {
+    if (!entry) return;
     clearTimeout(timer);
-    busy = true;
-    const chosen = entry.font ? await attempt(() => fonts.take(entry.font!)) : entry.face;
-    busy = false;
-    if (chosen) onchoose(chosen);
+    onchoose(entry.face);
     box?.hidePopover();
   }
 
@@ -141,7 +128,7 @@
     const count = Math.max(1, entries.length);
     if (event.key === 'ArrowDown') look((at + 1) % count, 60);
     else if (event.key === 'ArrowUp') look((at + count - 1) % count, 60);
-    else if (event.key === 'Enter') void choose(entries[at]);
+    else if (event.key === 'Enter') choose(entries[at]);
     else return;
     event.preventDefault();
     list?.querySelectorAll('[role="option"]')[at]?.scrollIntoView({ block: 'nearest' });
@@ -157,7 +144,6 @@
   bind:this={box}
   {id}
   popover="auto"
-  class={{ busy }}
   {onbeforetoggle}
   {ontoggle}
 >
@@ -191,7 +177,7 @@
             onclick={() => choose(entry)}
           >
             <span class="sign">{#if now && sameFace(entry.face, now)}<Icon name="check" size={15} />{/if}</span>
-            <span class="name" style:font-family={faceCss(entry.face)}>{entry.name}{#if entry.native}<span class="native">{entry.native}</span>{/if}</span>
+            <span class="name" style:font-family={faceCss(entry.face)}>{entry.name}</span>
           </div>
         {/each}
       {:else}
@@ -242,9 +228,6 @@
     display: flex;
     flex-direction: column;
   }
-  .busy {
-    cursor: progress;
-  }
   input {
     height: 40px;
     flex: none;
@@ -282,10 +265,6 @@
     width: 16px;
     flex: none;
     color: var(--ink-2);
-  }
-  .native {
-    margin-left: 0.5em;
-    color: var(--ink-3);
   }
   p {
     padding: 10px 10px 4px;

@@ -54,8 +54,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, FormatError> {
     if let Some(error) = reader.failed {
         return Err(error);
     }
-    let author = author.filter(|author| !author.trim().is_empty()).or(reader.author);
-    let found = Imported { title, author, media: reader.media.found, ..Imported::default() };
+    let signed = reader.author.map(|line| outline::one_line(&line)).filter(|line| !line.is_empty());
+    let author = author.filter(|author| !author.trim().is_empty()).or(signed.clone());
+    let found = Imported { title, author, signed, media: reader.media.found, ..Imported::default() };
     Ok(outline::split(blocks, found))
 }
 

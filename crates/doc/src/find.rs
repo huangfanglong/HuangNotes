@@ -102,7 +102,8 @@ fn fold(c: char) -> char {
     }
 }
 
-fn matches(text: &[char], query: &Query) -> Vec<(usize, usize)> {
+/// Where a query is found in one stretch of text.
+pub fn matches(text: &[char], query: &Query) -> Vec<(usize, usize)> {
     let needle: Vec<char> = query.text.chars().map(|c| if query.case { c } else { fold(c) }).collect();
     if needle.is_empty() || text.len() < needle.len() {
         return Vec::new();

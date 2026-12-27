@@ -1,0 +1,4 @@
+[
+  { "t": 0.1, "type": "tap", "key": "name-B" },
+  { "t": 0.4, "type": "move", "key": "edge-D" }
+]

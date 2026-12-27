@@ -14,11 +14,9 @@ export async function exportDrawn(id: string): Promise<void> {
     if (!content) return;
     // Characters that Windows doesn't allow in names.
     const name = title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled';
-    const saved =
-      kind === 'sheet'
-        ? // Without the mark at the start Excel takes the text for something other than UTF-8.
-          await saveText(`${name}.csv`, 'text/csv', `\ufeff${(await import('./sheet/preview')).sheetToCsv(content)}`)
-        : await saveText(`${name}.svg`, 'image/svg+xml', (await import('./mindmap/preview')).mindmapPreview(content));
-    if (saved) toasts.show('Exported.');
+    // Without the mark at the start Excel takes the text for something other than UTF-8.
+    if (kind === 'sheet') saveText(`${name}.csv`, 'text/csv', `\ufeff${(await import('./sheet/preview')).sheetToCsv(content)}`);
+    else saveText(`${name}.svg`, 'image/svg+xml', (await import('./mindmap/preview')).mindmapPreview(content));
+    toasts.show('Exported.');
   });
 }

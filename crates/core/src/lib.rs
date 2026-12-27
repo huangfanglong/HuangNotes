@@ -21,7 +21,7 @@ mod transfer;
 mod trash;
 mod writing;
 
-pub use book::{FindResult, OutlineRow, ReadingPart};
+pub use book::{FindResult, OutlineRow, ReadingPart, TextPart};
 pub use content::Saved;
 pub use crypto::{Key, WrappedKey};
 pub use error::{Error, Result};

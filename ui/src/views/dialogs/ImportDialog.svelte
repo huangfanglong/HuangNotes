@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { desktop, importFrom } from '../../lib/api';
+  import { importFiles } from '../../lib/api';
   import { library } from '../../lib/state/library.svelte';
   import { attempt } from '../../lib/state/toasts.svelte';
   import { workspace } from '../../lib/state/workspace.svelte';
@@ -14,10 +14,10 @@
   let busy = $state(false);
   let report = $state.raw<ImportReport | null>(null);
 
-  async function start(what: 'files' | 'folder') {
+  async function start() {
     busy = true;
     library.importing = 0;
-    const result = await attempt(() => importFrom(what, parent, asBook && what === 'files'));
+    const result = await attempt(() => importFiles(parent, asBook));
     busy = false;
     if (!result) return;
     if (result.created.length && !result.skipped.length) {
@@ -42,7 +42,7 @@
       <legend class="hidden-label">What it becomes</legend>
       <label>
         <input type="radio" checked={!asBook} onchange={() => (asBook = false)} />
-        <span><strong>Notes</strong><span class="quiet">Each file becomes one note{desktop ? ', and a folder keeps its order and its links' : ''}.</span></span>
+        <span><strong>Notes</strong><span class="quiet">Each file becomes one note.</span></span>
       </label>
       <label>
         <input type="radio" checked={asBook} onchange={() => (asBook = true)} />
@@ -54,8 +54,7 @@
     {#if report}
       <Button kind="solid" onclick={onclose}>Done</Button>
     {:else}
-      {#if desktop && !asBook}<Button icon="folder-open" {busy} onclick={() => start('folder')}>Choose a folder</Button>{/if}
-      <Button kind="solid" icon="file-text" {busy} onclick={() => start('files')}>Choose files</Button>
+      <Button kind="solid" icon="file-text" {busy} onclick={start}>Choose files</Button>
     {/if}
   {/snippet}
 </Dialog>

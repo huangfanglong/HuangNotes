@@ -1,9 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { beforeClosing, call, desktop, onEvent, onSignedOut, reason, session } from './lib/api';
+  import { call, onEvent, onSignedOut, reason, session } from './lib/api';
   import { commands } from './lib/commands';
   import { retryFonts } from './lib/faces';
-  import { fillScreen, frameless, setWindowTheme } from './lib/frame.svelte';
   import { lookVars } from './lib/look';
   import { library } from './lib/state/library.svelte';
   import { sessions } from './lib/state/session.svelte';
@@ -20,7 +19,6 @@
   import Toasts from './lib/ui/Toasts.svelte';
   import Shell from './views/Shell.svelte';
   import SignIn from './views/SignIn.svelte';
-  import WindowButtons from './views/WindowButtons.svelte';
 
   let phase = $state<'starting' | 'ready' | 'signed-out' | 'failed'>('starting');
   let problem = $state('');
@@ -28,7 +26,7 @@
 
   async function begin() {
     try {
-      if (!desktop && !(await session.get()).signedIn) {
+      if (!(await session.get()).signedIn) {
         phase = 'signed-out';
         return;
       }
@@ -37,10 +35,6 @@
         await library.start();
         sessions.start();
         onEvent(take);
-        beforeClosing(async () => {
-          await sessions.flushAll();
-          await settings.flush();
-        });
         started = true;
         await workspace.restore(settings.all.tabs, settings.all.tab);
       }
@@ -111,10 +105,6 @@
     for (const [name, value] of lookVars(settings.look(false))) root.style.setProperty(name, value);
   });
 
-  $effect(() => {
-    if (phase === 'ready') void setWindowTheme(settings.all.theme);
-  });
-
   // The next start opens the same notes.
   $effect(() => {
     if (phase !== 'ready') return;
@@ -126,6 +116,11 @@
     });
   });
 
+  /** Fills the screen with the page, or gives it back. */
+  async function fillScreen(on: boolean): Promise<void> {
+    if (on) await document.documentElement.requestFullscreen();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+  }
   let full = false;
   $effect(() => {
     if (workspace.focus === full) return;
@@ -135,19 +130,7 @@
   });
   /** A browser gives the screen back by itself when Escape is pressed. */
   function onfullscreenchange() {
-    if (!desktop && !document.fullscreenElement) workspace.focus = false;
-  }
-
-  /** Keys that belong to a browser and make no sense in an app. */
-  function isBrowserKey(event: KeyboardEvent): boolean {
-    const mod = event.ctrlKey || event.metaKey;
-    return ['F3', 'F5', 'F7'].includes(event.key) || (mod && ['r', 'g', 'j', 'u', 'o'].includes(event.key.toLowerCase()) && !event.shiftKey);
-  }
-
-  /** Only text fields keep the system's menu, for its spelling suggestions. */
-  function oncontextmenu(event: MouseEvent) {
-    const field = (event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]');
-    if (desktop && !field) event.preventDefault();
+    if (!document.fullscreenElement) workspace.focus = false;
   }
 
   /** A file dropped beside the text would replace the whole app. */
@@ -156,9 +139,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    const handled = event.defaultPrevented;
-    if (desktop && isBrowserKey(event)) event.preventDefault();
-    if (phase !== 'ready' || handled || document.querySelector('dialog[open]')) return;
+    if (phase !== 'ready' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape' && workspace.focus) {
       workspace.focus = false;
       return;
@@ -185,11 +166,8 @@
 </script>
 
 <svelte:document {onfullscreenchange} />
-<svelte:window {onkeydown} {oncontextmenu} onpointerdown={touch} onkeyup={touch} ondragover={keepWindow} ondrop={keepWindow} />
+<svelte:window {onkeydown} onpointerdown={touch} onkeyup={touch} ondragover={keepWindow} ondrop={keepWindow} />
 
-{#if phase !== 'ready' && frameless}
-  <div class="strip" data-shell data-tauri-drag-region><WindowButtons /></div>
-{/if}
 {#if phase === 'ready'}
   <Shell />
 {:else if phase === 'signed-out'}
@@ -208,13 +186,6 @@
 <Tooltip />
 
 <style>
-  .strip {
-    position: fixed;
-    inset: 0 0 auto;
-    display: flex;
-    justify-content: flex-end;
-    height: var(--strip);
-  }
   main {
     display: grid;
     align-content: center;

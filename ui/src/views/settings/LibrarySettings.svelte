@@ -1,10 +1,7 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
-  import { call, desktop, saveBackup } from '../../lib/api';
-  import { attempt, toasts } from '../../lib/state/toasts.svelte';
+  import { call } from '../../lib/api';
+  import { attempt } from '../../lib/state/toasts.svelte';
   import type { LibraryInfo } from '../../lib/types';
-  import Button from '../../lib/ui/Button.svelte';
-  import { ask } from '../../lib/ui/dialogs.svelte';
   import Field from '../../lib/ui/Field.svelte';
   import { bytes, number } from '../../lib/words';
 
@@ -12,12 +9,6 @@
   let backups = $state(7);
   void attempt(() => call<LibraryInfo>('library.info')).then((found) => found && (info = found));
   void attempt(() => call<number | null>('local.get', { key: 'backups' })).then((n) => (backups = n ?? 7));
-
-  const reveal = () => attempt(() => invoke('open_folder'));
-
-  async function backup() {
-    if (await attempt(saveBackup)) toasts.show('The backup is written.');
-  }
 </script>
 
 {#if info}
@@ -34,12 +25,6 @@
       <dt>Version</dt>
       <dd>{info.version}</dd>
     </dl>
-    {#if desktop}
-      <div class="buttons">
-        <Button icon="folder-open" onclick={reveal}>Open the folder</Button>
-        <Button icon="download-simple" onclick={() => ask.importFiles()}>Import</Button>
-      </div>
-    {/if}
     <h2>Backups</h2>
     <p class="prose">
       Once a day a copy of all notes and their history goes to the backups folder inside the library folder. Pictures and videos aren't
@@ -59,7 +44,6 @@
         <option value="0">None</option>
       </select>
     </Field>
-    {#if desktop}<div class="buttons"><Button icon="download-simple" onclick={backup}>Save a copy elsewhere</Button></div>{/if}
     {#if !info.keychain}
       <p class="prose">
         This system has no credential store that HuangNotes can use. Sign-ins are encrypted, but their key is in a file next to them.

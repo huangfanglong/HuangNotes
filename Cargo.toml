@@ -1,14 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "desktop"]
-# Plain `cargo build` and `cargo test` skip the desktop shell, which needs the
-# compiled interface in ui/dist. Build it with `npm run desktop`.
-default-members = ["crates/*"]
+members = ["crates/*", "native"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.99"
 publish = false
 
 [workspace.dependencies]
@@ -18,6 +15,18 @@ huangnotes-bridges = { path = "crates/bridges" }
 huangnotes-core = { path = "crates/core" }
 huangnotes-app = { path = "crates/app" }
 huangnotes-server = { path = "crates/server" }
+huangnotes-base = { path = "crates/base" }
+huangnotes-boards = { path = "crates/boards" }
+huangnotes-editor = { path = "crates/editor" }
+huangnotes-sheet = { path = "crates/sheet" }
+huangnotes-sketch = { path = "crates/sketch" }
+huangnotes-ui = { path = "crates/ui" }
+
+# The interface is made with it. It has no releases yet, so this is one state of it.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["woff2"] }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+unicode-segmentation = "1"
+hypher = "0.1.8"
 
 anyhow = "1"
 async-trait = "0.1"
@@ -48,6 +57,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# One of its checks fails while something fades out in a part that stays in view ("sticky"),
+# and would end a debug build as soon as a screen reader or a like program looks at the
+# window. Released programs don't have the check, and what it looks after isn't needed.
+[profile.dev.package.rune-runtime-a11y]
+debug-assertions = false
 
 # Not with panic = "abort": a file that trips up an import should end in a
 # message, not in the end of the app.

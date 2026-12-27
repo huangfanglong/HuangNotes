@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use huangnotes_core::{Error, Library, ProtectStatus};
-use huangnotes_doc::{ImportedMedia, ImportedSource};
+use huangnotes_doc::{Book, ImportedMedia, ImportedSource};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -107,6 +107,14 @@ fn desktop_only(app: &App) -> Result<()> {
     }
 }
 
+/// A book for reading it through.
+fn printed(book: &Book, parts: Vec<Value>) -> Value {
+    json!({
+        "title": book.title, "subtitle": book.subtitle, "author": book.author, "language": book.language,
+        "cover": book.cover, "sceneBreak": book.scene_break, "parts": parts,
+    })
+}
+
 fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
     let lib = &app.lib;
     match command {
@@ -176,10 +184,20 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             // The interface knows the addresses of files; it fills them in.
             let url = |hash: &str, _: &str| Some(format!("media:{hash}"));
             let (book, parts) = lib.read_through(&a.text("id")?, &url)?;
-            return json(json!({
-                "title": book.title, "subtitle": book.subtitle, "author": book.author,
-                "language": book.language, "cover": book.cover, "sceneBreak": book.scene_break, "parts": parts,
-            }));
+            return Ok(printed(&book, parts.iter().map(|part| json!(part)).collect()));
+        }
+        "book.texts" => {
+            let (book, parts) = lib.read_texts(&a.text("id")?)?;
+            // The texts move into the answer. A whole novel is a lot to copy.
+            let parts = parts.into_iter().map(|part| {
+                let mut out = json!({ "id": part.id, "title": part.title, "level": part.level });
+                out["doc"] = part.doc;
+                if !part.look.is_empty() {
+                    out["look"] = Value::Object(part.look);
+                }
+                out
+            });
+            return Ok(printed(&book, parts.collect()));
         }
         "book.find" => return json(lib.find(&a.text("id")?, &a.get("query")?)?),
         "book.replace" => {
@@ -250,6 +268,14 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             lib.backup(&a.get::<PathBuf>("path")?)?;
         }
         "setting.get" => return Ok(lib.setting(&a.text("key")?)?.unwrap_or_default()),
+        "setting.list" => {
+            let begin = a.text("begin")?;
+            if !begin.ends_with(':') || begin.starts_with("protection") {
+                return Err(unknown(command));
+            }
+            let all = lib.settings_with(&begin)?.into_iter();
+            return json(all.map(|(key, value)| json!({ "key": key, "value": value })).collect::<Vec<_>>());
+        }
         "setting.set" => {
             let key = a.text("key")?;
             if key.starts_with("protection") {

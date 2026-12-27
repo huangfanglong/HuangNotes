@@ -1,5 +1,5 @@
 /** Typefaces for texts: those that come with the app, and fonts from the user's computers. */
-import { call, dataUrl, desktop, mediaUrl } from './api';
+import { call, dataUrl, mediaUrl } from './api';
 
 export const FACES = {
   literata: { name: 'Literata', css: "'Literata Variable'", scale: 1 },
@@ -39,13 +39,6 @@ interface Traits {
 
 export type Face = keyof typeof FACES | OwnFace;
 
-/** A font of this computer, before anything is set in it. */
-export interface Installed extends Traits {
-  name: string;
-  /** Its name in its own script. */
-  native?: string;
-}
-
 /** A typeface out of the library, or null if this version can't make sense of it. */
 export function readFace(value: unknown): Face | null {
   if (typeof value === 'string') return Object.hasOwn(FACES, value) ? (value as keyof typeof FACES) : null;
@@ -84,8 +77,6 @@ export function faceCss(face: Face): string {
     css,
   ].join(', ');
 }
-
-export const ownFace = ({ name, scale, sans, loose }: Installed, files: FontFile[] = []): OwnFace => ({ name, scale, sans, loose, files });
 
 /** The files of fonts that the page knows about, by the name they have in styles. */
 const known = new Map<string, { file: FontFile; font: FontFace }[]>();
@@ -171,31 +162,9 @@ export function retryFonts(): void {
   }
 }
 
-/** Whether a page can show a font. Windows is content with files that a browser refuses. */
-async function readable(files: FontFile[]): Promise<boolean> {
-  const family = stored(files);
-  const styles = known.get(family) ?? [];
-  const done = await Promise.allSettled(styles.map(({ font }) => font.load()));
-  if (done.every(({ status }) => status === 'fulfilled')) return true;
-  for (const { font } of styles) document.fonts.delete(font);
-  known.delete(family);
-  return false;
+/** Fonts that came into the library with some note. A page isn't told which ones the computer has. */
+export async function usedFonts(): Promise<OwnFace[]> {
+  const faces = (await call<unknown[]>('font.used')).map(readFace);
+  const byName = new Map(faces.filter((face) => face && typeof face === 'object').map((face) => [faceName(face!), face as OwnFace]));
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
-
-export const fonts = {
-  /** What is installed here. A page in a browser isn't told. */
-  installed: (): Promise<Installed[]> => (desktop ? call<Installed[]>('font.list') : Promise.resolve([])),
-
-  /** Fonts that came into the library with some note, perhaps from another computer. */
-  async used(): Promise<OwnFace[]> {
-    const faces = (await call<unknown[]>('font.used')).map(readFace);
-    const byName = new Map(faces.filter((face) => face && typeof face === 'object').map((face) => [faceName(face!), face as OwnFace]));
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
-  },
-
-  /** Copies an installed font into the library, if its maker allows it and other devices could show it. */
-  async take(font: Installed): Promise<OwnFace> {
-    const files = await call<FontFile[]>('font.take', { name: font.name });
-    return ownFace(font, files.length && (await readable(files)) ? files : []);
-  },
-};

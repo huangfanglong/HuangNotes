@@ -64,7 +64,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <nav aria-label="Library" {oncontextmenu}>
-  <div class="top" data-tauri-drag-region>
+  <div class="top">
     <label class="search">
       <Icon name="magnifying-glass" size={16} />
       <input

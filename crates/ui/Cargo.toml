@@ -1,0 +1,25 @@
+[package]
+name = "huangnotes-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+futures.workspace = true
+huangnotes-base.workspace = true
+huangnotes-boards.workspace = true
+huangnotes-doc.workspace = true
+huangnotes-editor.workspace = true
+huangnotes-sheet.workspace = true
+huangnotes-sketch.workspace = true
+rune = { workspace = true, features = ["speech"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+huangnotes-app.workspace = true
+huangnotes-core.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

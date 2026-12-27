@@ -65,6 +65,16 @@ pub struct ReadingPart {
     pub look: Map<String, Value>,
 }
 
+/// The same with the text as it is stored, for an interface that sets it itself.
+#[derive(Clone, Debug)]
+pub struct TextPart {
+    pub id: String,
+    pub title: Option<String>,
+    pub level: u8,
+    pub doc: Value,
+    pub look: Map<String, Value>,
+}
+
 /// The note behind a section of a compiled book.
 struct Origin {
     id: String,
@@ -213,6 +223,18 @@ impl Library {
             origins.push(Origin { id: row.id, look: row.look });
         }
         Ok((book, origins))
+    }
+
+    /// The texts of the book, part by part, for reading it through.
+    pub fn read_texts(&self, id: &str) -> Result<(Book, Vec<TextPart>)> {
+        let (mut book, origins) = self.compile_parts(id)?;
+        let sections = std::mem::take(&mut book.sections);
+        let parts = sections.into_iter().zip(origins).map(|(section, Origin { id, look })| {
+            let Section { title, level, doc } = section;
+            TextPart { id, title, level, doc, look }
+        });
+        let parts = parts.collect();
+        Ok((book, parts))
     }
 
     /// The book as HTML, part by part, for reading it through.
@@ -381,6 +403,27 @@ mod tests {
         assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (Some("Chapter 1"), 2), (None, 3)]);
         lib.set_meta(&id, json!({"parts": false}).as_object().unwrap()).unwrap();
         assert_eq!(sections(&lib.compile(&id).unwrap()), [(Some("Part One"), 1), (None, 2), (None, 3)]);
+    }
+
+    #[test]
+    fn hands_over_the_texts_of_a_book() {
+        let lib = library();
+        let id = book(&lib);
+        let one = lib.add_text(&id, "Chapter One", &["Opening."]);
+        lib.add_text(&one, "Mai arrives", &["Scene."]);
+        let people = lib.add(&id, "People");
+        lib.add_text(&people, "Mai", &["Tall."]);
+        lib.set_meta(&people, json!({"include": false}).as_object().unwrap()).unwrap();
+        let (head, parts) = lib.read_texts(&id).unwrap();
+        assert_eq!((head.title, head.sections.len()), (lib.note(&id).unwrap().title, 0));
+        // The same parts as in the finished pages, with the texts as the notes have them.
+        let (_, pages) = lib.read_through(&id, &|_, _| None).unwrap();
+        let same = |part: &TextPart, page: &ReadingPart| {
+            (&part.id, &part.title, part.level) == (&page.id, &page.title, page.level)
+        };
+        assert_eq!(parts.len(), 2);
+        assert!(parts.iter().zip(&pages).all(|(part, page)| same(part, page)));
+        assert!(parts.iter().all(|part| Some(&part.doc) == lib.note(&part.id).unwrap().content.as_ref()));
     }
 
     #[test]

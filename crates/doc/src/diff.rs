@@ -6,7 +6,7 @@ use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 use crate::inline::{Token, tokens};
 use crate::text::block_text;
-use crate::{canonical, children, is_textblock, kind};
+use crate::{bare, canonical, children, is_textblock, kind};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "change", rename_all = "lowercase")]
@@ -33,7 +33,7 @@ pub enum Op {
 
 pub fn diff(old: &Value, new: &Value) -> Vec<DiffBlock> {
     let (old, new) = (children(old), children(new));
-    let keys = |blocks: &[Value]| blocks.iter().map(canonical).collect::<Vec<_>>();
+    let keys = |blocks: &[Value]| blocks.iter().map(|block| canonical(&bare(block))).collect::<Vec<_>>();
     let (a, b) = (keys(old), keys(new));
     let mut out = Vec::new();
     for op in capture_diff_slices(Algorithm::Myers, &a, &b) {
@@ -149,6 +149,14 @@ mod tests {
         );
         assert_eq!(got[2]["change"], "added");
         assert_eq!(got[3]["change"], "removed");
+    }
+
+    #[test]
+    fn what_the_editor_spells_out_is_no_change() {
+        let mut new = p("One.");
+        new["attrs"] = json!({"textAlign":null});
+        let doc = |block: Value| json!({"type":"doc","content":[block]});
+        assert!(matches!(diff(&doc(p("One.")), &doc(new)).as_slice(), [DiffBlock::Same { .. }]));
     }
 
     fn marked(old: &str, new: &str) -> String {

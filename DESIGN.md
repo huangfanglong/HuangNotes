@@ -1,6 +1,7 @@
 # Design
 
-The values are in `ui/src/styles`. This file says what they are for.
+The values are in `crates/base/src/theme.rs` for the desktop app and in
+`ui/src/styles` for the page of a server. This file says what they are for.
 
 ## Idea
 
@@ -32,7 +33,7 @@ tools, and those stay inside the book.
   Nothing is pure white or pure black.
 - **Light and dark** have their own values, neither is computed from the other.
   The sun or moon in the bar at the left switches, the settings can also follow
-  the system. `desktop/src/frame.rs` gives Windows the matching colours for the
+  the system. `native/src/frame.rs` gives Windows the matching colours for the
   edge of the window.
 - **Accent** (`accents.css`): one for the whole app, chosen in the settings. Pine
   is the default; slate, ink blue, mulberry and graphite are the others. It is for

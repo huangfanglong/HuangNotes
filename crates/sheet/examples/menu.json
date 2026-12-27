@@ -1,0 +1,4 @@
+[
+  { "t": 0.1, "type": "drag", "key": "B4", "to": "C5" },
+  { "t": 0.6, "type": "secondary-click", "key": "C4" }
+]

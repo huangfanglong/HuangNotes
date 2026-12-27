@@ -1,0 +1,5 @@
+[
+  { "t": 0.1, "type": "tap", "key": "B4" },
+  { "t": 0.3, "type": "wheel", "key": "C6", "dy": -96 },
+  { "t": 0.6, "type": "wheel", "key": "C6", "dx": -130, "dy": 0 }
+]

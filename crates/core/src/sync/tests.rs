@@ -509,6 +509,35 @@ async fn a_broken_text_stops_nothing_else() {
     assert_eq!(a.sync().await.received, 0, "it isn't read again and again");
 }
 
+/// What an editor stores: every attribute, also those that say nothing.
+fn spelt_out(content: &Value) -> Value {
+    let mut content = content.clone();
+    for block in content["content"].as_array_mut().unwrap() {
+        block["attrs"]["textAlign"] = Value::Null;
+    }
+    content
+}
+
+#[tokio::test]
+async fn an_imported_note_can_be_edited_on_two_devices() {
+    let (a, b) = pair().await;
+    let text = "# Dawn\n\nRain at night.\n\nThe old harbour.\n\nNobody came.\n";
+    let id = a.import_file("a.md", text.as_bytes(), ROOT, false).unwrap().created.remove(0);
+    a.sync().await;
+    b.sync().await;
+    for (device, from, to) in [(&a, "Rain", "Cold rain"), (&b, "Nobody", "Somebody")] {
+        let note = device.note(&id).unwrap();
+        let written = spelt_out(&note.content.unwrap()).to_string().replace(from, to);
+        device.save(&id, serde_json::from_str(&written).unwrap(), note.hash.as_deref(), None).unwrap();
+    }
+    for device in [&a, &b, &a] {
+        assert!(device.sync().await.conflicts.is_empty());
+    }
+    settle(&[&a, &b]).await;
+    assert_eq!(a.text(&id), "Dawn\nCold rain at night.\nThe old harbour.\nSomebody came.");
+    assert!(a.revisions(&id).unwrap().iter().all(|kept| kept.reason != "conflict"));
+}
+
 /// Numbers below `n` that look random but are the same in every run.
 fn dice(seed: u64) -> impl FnMut(usize) -> usize {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -576,7 +605,9 @@ async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
                         let text = device.text(&id);
                         let mut lines: Vec<&str> = text.lines().collect();
                         lines.insert(random(lines.len() + 1), &line);
-                        device.write(&id, &lines);
+                        let base = device.note(&id).unwrap().hash;
+                        let content = if random(2) == 0 { doc(&lines) } else { spelt_out(&doc(&lines)) };
+                        device.save(&id, content, base.as_deref(), Some("2026-12-24")).unwrap();
                         written.push(line);
                     }
                 }

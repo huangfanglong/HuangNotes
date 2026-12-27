@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { desktop } from '../lib/api';
   import AppearanceSettings from './settings/AppearanceSettings.svelte';
   import ClipperSettings from './settings/ClipperSettings.svelte';
   import DeviceSettings from './settings/DeviceSettings.svelte';
@@ -18,7 +17,7 @@
     { id: 'sync', label: 'Sync', view: SyncSettings },
     { id: 'protection', label: 'Protected notes', view: ProtectionSettings },
     { id: 'clipper', label: 'Web clipper', view: ClipperSettings },
-    ...(desktop ? [] : [{ id: 'devices', label: 'Devices', view: DeviceSettings }]),
+    { id: 'devices', label: 'Devices', view: DeviceSettings },
     { id: 'library', label: 'Library and backups', view: LibrarySettings },
     { id: 'shortcuts', label: 'Shortcuts', view: ShortcutSettings },
   ];

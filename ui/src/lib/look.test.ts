@@ -5,7 +5,7 @@ import type { Note } from './types';
 const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), call: core.call }));
 
-import { faceCss, fonts, readFace, sameFace, type OwnFace } from './faces';
+import { faceCss, readFace, sameFace, usedFonts, type OwnFace } from './faces';
 import { lookStyle, measureFor, readLook, textWidth, widest, type Look } from './look';
 import { NoteSession } from './state/session.svelte';
 import { settings } from './state/settings.svelte';
@@ -48,31 +48,9 @@ describe('a typeface', () => {
     expect(sameFace({ ...georgia, name: 'Literata' }, 'literata')).toBe(false);
   });
 
-  it('stays on its computer when a page can not show all of it', async () => {
-    const page = new Set<unknown>();
-    vi.stubGlobal('document', { fonts: page });
-    vi.stubGlobal('FontFace', class {
-      constructor(readonly family: string, readonly source: string) {}
-      load = async () => {
-        if (this.source.includes(hash('d'))) throw new Error('refused');
-      };
-    });
-    const files = [...georgia.files, { file: hash('d'), weight: [400, 400] as [number, number], italic: true }];
-    core.call.mockResolvedValueOnce(georgia.files).mockResolvedValueOnce(files).mockResolvedValueOnce([]);
-    expect(await fonts.take(georgia)).toEqual(georgia);
-    expect(core.call).toHaveBeenLastCalledWith('font.take', { name: 'Georgia' });
-    expect(page.size).toBe(2);
-    // One of three can't be read, so the page forgets all three.
-    expect((await fonts.take(georgia)).files).toEqual([]);
-    expect(page.size).toBe(2);
-    // Its maker said no.
-    expect((await fonts.take(georgia)).files).toEqual([]);
-    vi.unstubAllGlobals();
-  });
-
   it('is listed once, even if two computers brought it along', async () => {
     core.call.mockResolvedValueOnce([georgia, { ...georgia, files: [{ file: hash('c'), weight: [400, 400], italic: false }] }, 'x', { ...georgia, name: 'Cambria' }]);
-    expect((await fonts.used()).map((face) => face.name)).toEqual(['Cambria', 'Georgia']);
+    expect((await usedFonts()).map((face) => face.name)).toEqual(['Cambria', 'Georgia']);
   });
 });
 

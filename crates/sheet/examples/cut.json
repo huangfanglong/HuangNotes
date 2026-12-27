@@ -1,0 +1,5 @@
+[
+  { "t": 0.1, "type": "tap", "key": "name-B" },
+  { "t": 0.2, "type": "key", "name": "x", "cmd": true },
+  { "t": 0.3, "type": "tap", "key": "F6" }
+]

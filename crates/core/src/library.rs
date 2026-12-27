@@ -227,6 +227,19 @@ impl Library {
         self.write(|w| w.set_setting(key, value))
     }
 
+    /// All settings whose names begin like this, but not those that were taken back.
+    pub fn settings_with(&self, begin: &str) -> Result<Vec<(String, Value)>> {
+        let db = self.read()?;
+        let mut query = db.prepare_cached(
+            "SELECT key, value FROM settings WHERE substr(key, 1, length(?1)) = ?1 AND value <> 'null' ORDER BY key",
+        )?;
+        let rows = query.query_map([begin], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let read = |row: rusqlite::Result<(String, String)>| {
+            row.map(|(key, value)| Some((key, serde_json::from_str(&value).ok()?))).transpose()
+        };
+        Ok(rows.filter_map(read).collect::<rusqlite::Result<_>>()?)
+    }
+
     /// A setting for this device only.
     pub fn local(&self, key: &str) -> Result<Option<Value>> {
         let text = db::get_kv(&*self.read()?, &format!("local:{key}"))?;
@@ -480,6 +493,8 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::testing::*;
     use super::*;
 
@@ -511,5 +526,18 @@ mod tests {
         assert_eq!(lib.local("goal").unwrap(), Some(5.into()));
         lib.set_local("goal", &Value::Null).unwrap();
         assert_eq!(lib.local("goal").unwrap(), None);
+    }
+
+    #[test]
+    fn settings_of_one_kind_are_found_by_how_they_begin() {
+        let lib = library();
+        for (key, value) in
+            [("shape:b", json!(2)), ("shape:a", json!({ "x": 1 })), ("shape:c", Value::Null), ("shapes", json!(3))]
+        {
+            lib.set_setting(key, &value).unwrap();
+        }
+        let found = lib.settings_with("shape:").unwrap();
+        assert_eq!(found, [("shape:a".to_owned(), json!({ "x": 1 })), ("shape:b".to_owned(), json!(2))]);
+        assert!(lib.settings_with("sh%:").unwrap().is_empty());
     }
 }

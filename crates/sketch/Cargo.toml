@@ -1,0 +1,21 @@
+[package]
+name = "huangnotes-sketch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+huangnotes-base.workspace = true
+huangnotes-doc.workspace = true
+rune.workspace = true
+# Pictures can have their drawing in them, compressed. The same state of it as in the workspace.
+rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# Reads the pictures that are made.
+image.workspace = true

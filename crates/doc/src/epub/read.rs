@@ -50,6 +50,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, FormatError> {
     let mut blocks: Vec<Value> = Vec::new();
     // Chapters can be named like the book.
     let mut has_begun = false;
+    let mut titled = false;
     for (number, (page, notes)) in pages.iter().zip(&notes).enumerate() {
         // The words of a note must not go missing with the page it is on.
         let can_go = notes.references.is_empty();
@@ -66,6 +67,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, FormatError> {
         let mut reader = Reader::new(page, notes, &mut media, Some(&mut load));
         let mut own = reader.blocks(body(&page.dom));
         if can_go && !has_begun && about.is_title_page(&own) {
+            titled = true;
             continue;
         }
         has_begun |= own.iter().map(|block| block_text(block).len()).sum::<usize>() > 2000;
@@ -90,9 +92,12 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, FormatError> {
         let source = ImportedSource::Bytes(bytes);
         media.found.push(ImportedMedia { key: "cover".into(), name, mime, source });
     }
+    let author = Some(about.authors.join(", ")).filter(|author| !author.is_empty());
     let found = Imported {
         title: about.titles.first().cloned(),
-        author: Some(about.authors.join(", ")),
+        signed: author.clone().filter(|_| titled),
+        author,
+        titled,
         media: media.found,
         ..Imported::default()
     };

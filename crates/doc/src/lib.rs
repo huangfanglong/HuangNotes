@@ -84,6 +84,53 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
+/// What the attributes of a node or a mark are where a document doesn't name them.
+pub fn defaults(kind: &str) -> Value {
+    match kind {
+        "paragraph" => json!({ "textAlign": null }),
+        "heading" => json!({ "textAlign": null, "level": 1 }),
+        "orderedList" => json!({ "start": 1, "type": null }),
+        "codeBlock" => json!({ "language": null }),
+        "taskItem" => json!({ "checked": false }),
+        "tableCell" | "tableHeader" => json!({ "colspan": 1, "rowspan": 1, "colwidth": null, "align": null }),
+        "figure" => json!({
+            "file": "", "media": "image", "alt": "", "size": "column", "float": "none",
+            "width": null, "height": null, "loop": false, "autoplay": false, "muted": false
+        }),
+        "footnote" => json!({ "text": "" }),
+        "noteEmbed" => json!({ "note": "" }),
+        "link" => json!({ "href": null, "target": null, "rel": null, "class": null, "title": null }),
+        "highlight" => json!({ "color": "1" }),
+        "comment" => json!({ "id": "", "text": "", "at": 0 }),
+        "ruby" => json!({ "rt": "" }),
+        _ => json!({}),
+    }
+}
+
+/// A node without what goes without saying. The editors write every attribute, importers only
+/// those that say something, and that alone is no difference between two documents.
+pub(crate) fn bare(node: &Value) -> Value {
+    let Value::Object(map) = node else { return node.clone() };
+    let usual = defaults(kind(node));
+    let mut out = Map::new();
+    for (name, value) in map {
+        let value = match (name.as_str(), value) {
+            ("attrs", Value::Object(attrs)) => {
+                let said = attrs.iter().filter(|(name, value)| usual.get(name.as_str()) != Some(value));
+                Value::Object(said.map(|(name, value)| (name.clone(), value.clone())).collect())
+            }
+            ("content" | "marks", Value::Array(parts)) => parts.iter().map(bare).collect(),
+            _ => value.clone(),
+        };
+        let says_nothing = matches!(name.as_str(), "attrs" | "content" | "marks")
+            && (value.as_object().is_some_and(Map::is_empty) || value.as_array().is_some_and(Vec::is_empty));
+        if !says_nothing {
+            out.insert(name.clone(), value);
+        }
+    }
+    Value::Object(out)
+}
+
 /// The node's type, or an empty string.
 pub fn kind(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
@@ -126,5 +173,24 @@ mod tests {
         let b: Value = serde_json::from_str(r#"{"marks":[],"text":"a\"b","type":"text"}"#).unwrap();
         assert_eq!(canonical(&a), canonical(&b));
         assert_eq!(canonical(&a), r#"{"marks":[],"text":"a\"b","type":"text"}"#);
+    }
+
+    #[test]
+    fn the_bare_form_leaves_out_what_is_usual() {
+        let full = json!({"type":"orderedList","attrs":{"start":1,"type":null},"content":[
+            {"type":"listItem","content":[
+                {"type":"paragraph","attrs":{"textAlign":null},"content":[
+                    {"type":"text","text":"a","marks":[{"type":"link","attrs":{"href":"note:x","target":null,"rel":null,"class":null,"title":null}}]}]},
+                {"type":"heading","attrs":{"level":2,"textAlign":"center"},"content":[]}]}]});
+        let bare_one = json!({"type":"orderedList","content":[
+            {"type":"listItem","content":[
+                {"type":"paragraph","content":[
+                    {"type":"text","text":"a","marks":[{"type":"link","attrs":{"href":"note:x"}}]}]},
+                {"type":"heading","attrs":{"level":2,"textAlign":"center"}}]}]});
+        assert_eq!(bare(&full), bare_one);
+        assert_eq!(bare(&bare_one), bare_one);
+        // What a newer version has added is left as it is.
+        let new = json!({"type":"poem","attrs":{"rhyme":null},"lines":[]});
+        assert_eq!(bare(&new), new);
     }
 }

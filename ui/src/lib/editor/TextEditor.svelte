@@ -236,7 +236,7 @@
 
   function follow(href: string, beside = false) {
     if (href.startsWith('note:')) workspace.open(href.slice(5), { where: beside ? 'beside' : 'here' });
-    else void openOutside(href);
+    else openOutside(href);
   }
 
   function addFootnote(to: Editor) {

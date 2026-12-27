@@ -6,8 +6,8 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 
 use huangnotes_doc::{
-    Book, Imported, ImportedMedia, ImportedSource, MediaFile, MediaSource, docx, epub, html, markdown, plain_import,
-    text,
+    Book, Imported, ImportedMedia, ImportedSection, ImportedSource, MediaFile, MediaSource, docx, epub, html, markdown,
+    plain_import, text,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -277,15 +277,11 @@ impl Library {
             // The name under which the e-book reader hands over the cover.
             return self.import_book(stem, found, files.get("cover"), parent, report);
         }
-        let title = found.title.clone().unwrap_or_else(|| stem.to_owned());
-        let content = join(found);
+        // From the disk a note is called like its file, because others link to it by that name.
+        let title = found.title.clone().filter(|_| folder.is_none()).unwrap_or_else(|| stem.to_owned());
+        let content = join(found, &title);
         let has_wiki_links = text::plain(&content).contains("[[");
-        let id = self.create(NewNote {
-            parent: parent.into(),
-            title: if folder.is_some() { stem.to_owned() } else { title },
-            content: Some(content),
-            ..NewNote::default()
-        })?;
+        let id = self.create(NewNote { parent: parent.into(), title, content: Some(content), ..NewNote::default() })?;
         report.notes += 1;
         linked.push((id.clone(), if has_wiki_links { "yes" } else { "" }.into()));
         Ok(id)
@@ -541,18 +537,42 @@ fn place_media(doc: &mut Value, media: &[ImportedMedia], files: &HashMap<String,
     Book::resolve_imports(doc, &|key| files.get(key).cloned());
 }
 
-/// One document out of all sections, with their titles as headings.
-fn join(found: Imported) -> Value {
-    let mut content = Vec::new();
+/// One document out of all sections, with their titles as headings. What importers take out for
+/// the title and the author of a book stands at the top again. Nothing repeats the name of the note.
+fn join(found: Imported, name: &str) -> Value {
+    let is_name = |title: &str| title.trim().to_lowercase() == name.trim().to_lowercase();
     let single = found.sections.len() == 1;
+    let is_shown = |section: &ImportedSection| !section.title.is_empty() && !(single && is_name(&section.title));
+    let text = |text: String| json!([{ "type": "text", "text": text }]);
+    let heading = |level: u8, title: String| json!({ "type": "heading", "attrs": { "level": level.min(4) }, "content": text(title) });
+
+    let title = found.title.filter(|title| found.titled && !is_name(title));
+    let above = u8::from(title.is_some());
+    // Headings inside a section count from the level below those that begin one.
+    let deepest = above + found.sections.iter().filter(|s| is_shown(s)).map(|s| s.level).max().unwrap_or(0);
+    let mut content: Vec<Value> = title.map(|title| heading(1, title)).into_iter().collect();
+    content.extend(found.signed.map(|author| json!({ "type": "paragraph", "content": text(author) })));
     for section in found.sections {
-        if !section.title.is_empty() && !(single && found.title.as_deref() == Some(section.title.as_str())) {
-            content.push(json!({ "type": "heading", "attrs": { "level": section.level.min(4) },
-                "content": [{ "type": "text", "text": section.title }] }));
+        if is_shown(&section) {
+            content.push(heading(section.level + above, section.title));
         }
-        content.extend(huangnotes_doc::children(&section.doc).iter().cloned());
+        if section.doc == huangnotes_doc::empty() {
+            continue;
+        }
+        let mut blocks = huangnotes_doc::children(&section.doc).to_vec();
+        blocks.iter_mut().for_each(|block| lower_headings(block, deepest));
+        content.append(&mut blocks);
     }
     if content.is_empty() { huangnotes_doc::empty() } else { json!({ "type": "doc", "content": content }) }
+}
+
+fn lower_headings(block: &mut Value, by: u8) {
+    if huangnotes_doc::kind(block) == "heading" {
+        let level = huangnotes_doc::attr(block, "level").as_u64().unwrap_or(1);
+        block["attrs"]["level"] = (level + u64::from(by)).min(4).into();
+    } else if let Some(inner) = block.get_mut("content").and_then(Value::as_array_mut) {
+        inner.iter_mut().for_each(|block| lower_headings(block, by));
+    }
 }
 
 /// Returns whether anything changed.
@@ -733,6 +753,67 @@ mod tests {
         let epub = lib.export(&book, ExportFormat::Epub).unwrap();
         let again = lib.import_file(&epub.name, &epub.bytes, ROOT, true).unwrap().created[0].clone();
         assert_eq!(lib.note(&again).unwrap().meta["cover"], cover.hash);
+    }
+
+    /// Its headings with their levels, and its paragraphs.
+    fn lines(lib: &Library, id: &str) -> Vec<String> {
+        let doc = lib.note(id).unwrap().content.unwrap();
+        let line = |block: &Value| match huangnotes_doc::attr(block, "level").as_u64() {
+            Some(level) => format!("{level} {}", text::plain(block)),
+            None => text::plain(block),
+        };
+        huangnotes_doc::children(&doc).iter().map(line).collect()
+    }
+
+    #[test]
+    fn a_note_called_like_its_file_keeps_the_title_of_the_document() {
+        let lib = library();
+        let dir = tempfile::tempdir().unwrap();
+        let import = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let id = lib.import(&[path], ROOT, false, &|_| {}).unwrap().created.remove(0);
+            (lib.note(&id).unwrap().title, lines(&lib, &id))
+        };
+        let (title, page) = import("page.html", b"<title>On ropes</title><h1>On ropes</h1><p>Forty yards.</p>");
+        assert_eq!((title.as_str(), page), ("page", vec!["1 On ropes".into(), "Forty yards.".to_owned()]));
+
+        // With chapters, the first heading is the title of a book.
+        let text =
+            "# The Salt Road\n\nFor Mai.\n\n## Dawn\n\nIt began.\n\n### Rain\n\nOn.\n\n#### Later\n\nOff.\n\n## Dusk\n";
+        let (title, road) = import("draft 3.md", text.as_bytes());
+        let want = ["1 The Salt Road", "For Mai.", "2 Dawn", "It began.", "3 Rain", "On.", "4 Later", "Off.", "2 Dusk"];
+        assert_eq!((title.as_str(), road), ("draft 3", want.map(str::to_owned).to_vec()));
+
+        // What the note is called already isn't said twice.
+        assert_eq!(import("Harbour.md", b"# Harbour\n\nTar.").1, ["Tar."]);
+        assert_eq!(
+            import("The Salt Road.md", text.as_bytes()).1[..2],
+            ["For Mai.", "2 Dawn"].map(|l| l.replace('2', "1"))
+        );
+        // A page says more about itself than is on it.
+        assert_eq!(import("b.html", b"<title>Ropes - Example</title><p>Hemp.</p>").1, ["Hemp."]);
+    }
+
+    #[test]
+    fn a_note_from_a_book_file_has_its_title_page() {
+        let lib = library();
+        let text = "# The Salt Road\n\n## Chapter 1\n\nIt began here.\n\n## Chapter 2\n\nIt ended.\n";
+        let book = lib.import_file("salt.md", text.as_bytes(), ROOT, true).unwrap().created[0].clone();
+        lib.set_meta(&book, json!({"author": "Hoàng"}).as_object().unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for format in [ExportFormat::Epub, ExportFormat::Docx] {
+            let file = lib.export(&book, format).unwrap();
+            let path = dir.path().join(format!("a {}", file.name));
+            fs::write(&path, &file.bytes).unwrap();
+            let id = lib.import(&[path], ROOT, false, &|_| {}).unwrap().created.remove(0);
+            let want = ["1 The Salt Road", "Hoàng", "2 Chapter 1", "It began here.", "2 Chapter 2", "It ended."];
+            assert_eq!(lines(&lib, &id), want, "{format:?}");
+            // Uploaded, it is called like the book.
+            let id = lib.import_file(&file.name, &file.bytes, ROOT, false).unwrap().created.remove(0);
+            assert_eq!(lib.note(&id).unwrap().title, "The Salt Road");
+            assert_eq!(lines(&lib, &id)[..2], ["Hoàng", "1 Chapter 1"], "{format:?}");
+        }
     }
 
     #[test]

@@ -60,6 +60,10 @@ impl MediaSource for () {
 pub struct Imported {
     pub title: Option<String>,
     pub author: Option<String>,
+    /// The title stood at the top of the text. It isn't in the sections any more.
+    pub titled: bool,
+    /// The line below it that names the author, which isn't in them either.
+    pub signed: Option<String>,
     /// In reading order. Text before the first heading has an empty title.
     pub sections: Vec<ImportedSection>,
     pub media: Vec<ImportedMedia>,

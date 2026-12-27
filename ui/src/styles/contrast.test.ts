@@ -60,7 +60,6 @@ describe.each(themes)('$theme theme', ({ rules, prefix }) => {
     for (const ink of ['--ink-2', '--accent']) readable(ink, '--tint');
     for (const kind of ['good', 'bad']) readable(`--${kind}`, `--${kind}-tint`);
     for (const ground of ['--solid', '--solid-over']) readable('--solid-ink', ground);
-    readable('--leave-ink', '--leave');
   });
 
   it.each(names(cloths, 'cloth'))('a cover in %s is readable', (name) => {

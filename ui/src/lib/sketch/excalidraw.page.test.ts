@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { DocNode } from '../types';
 
 const core = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock('../api', async (original) => ({ ...(await original<typeof import('../api')>()), call: core.call, desktop: true, mediaUrl: (hash: string) => `media:${hash}` }));
+vi.mock('../api', async (original) => ({ ...(await original<typeof import('../api')>()), call: core.call, mediaUrl: (hash: string) => `media:${hash}` }));
 vi.mock('@excalidraw/excalidraw/index.css', () => ({}));
 vi.mock('canvas-roundrect-polyfill', () => ({}));
 
@@ -34,11 +34,7 @@ async function look() {
 
 beforeAll(standIns);
 beforeEach(() => {
-  core.call.mockImplementation(async (command: string, { name }: { name?: string } = {}) => {
-    if (command === 'font.list') return [candara, georgia].map(({ files: _, ...font }) => font);
-    if (command === 'font.take') return [georgia, candara].find((one) => one.name === name)!.files;
-    return [];
-  });
+  core.call.mockImplementation(async (command: string) => (command === 'font.used' ? [candara, georgia] : []));
 });
 afterEach(() => bench.close());
 
@@ -47,7 +43,7 @@ describe('the fonts of a sketch', () => {
     await bench.open(sketchOf(text('a', 'Harbour', 5)));
     await select('Excalifont');
     await look();
-    expect([...list().querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Included', 'On this computer']);
+    expect([...list().querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Included', 'From your other devices']);
     expect([...list().querySelectorAll('[role=option]')].map((one) => one.textContent!.trim())).toEqual(
       ['Excalifont', 'Nunito', 'Lilita One', 'Comic Shanns', 'Literata', 'Source Serif', 'EB Garamond', 'Gentium Book', 'Vollkorn', 'Archivo', 'Courier', 'Candara', 'Georgia'],
     );

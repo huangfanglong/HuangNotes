@@ -5,7 +5,6 @@ const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({
   ...(await original<typeof import('../../lib/api')>()),
   call: core.call,
-  desktop: true,
 }));
 
 import SyncSetup from './SyncSetup.svelte';
@@ -24,53 +23,26 @@ async function press(name: string): Promise<void> {
 }
 const shows = (words: string) => vi.waitFor(() => expect(text()).toContain(words));
 
-const found = (more: object = {}) => ({
-  libraries: [], known: false, name: 'mai@example.com', folder: 'C:\\OneDrive\\HuangNotes', waits: null, ...more,
-});
-
-describe('syncing with OneDrive', () => {
-  it('asks which one to use if there are two', async () => {
-    const accounts = [
-      { name: 'mai@example.com', path: 'C:\\OneDrive' },
-      { name: 'C:\\OneDrive - Contoso', path: 'C:\\OneDrive - Contoso' },
-    ];
-    const answer = found({ waits: "OneDrive isn't running." });
-    core.call.mockImplementation(async (_: string, { path }: { path?: string }) => (path ? answer : { accounts }));
-    await press('The OneDrive folder of this computer');
-    await shows('Which OneDrive should your notes go to?');
-    await press('mai@example.com');
-    expect(core.call).toHaveBeenLastCalledWith('sync.prepare', { kind: 'onedrive', path: 'C:\\OneDrive' });
-    await shows('Is this your first computer that syncs with it?');
-    await shows("OneDrive isn't running.");
-    await press('Yes, it is the first');
-    await shows('Your notes will be stored in C:\\OneDrive\\HuangNotes.');
+describe('syncing through the server itself', () => {
+  it('asks for a new passphrase if nothing is there', async () => {
+    core.call.mockResolvedValue({ libraries: [], known: false });
+    await press('This server');
+    expect(core.call).toHaveBeenLastCalledWith('sync.prepare', { kind: 'hub' });
     await shows('Choose a passphrase.');
+    await shows('Type it again');
   });
 
-  it('waits for the files of another computer instead of beginning anew', async () => {
-    let libraries: number[] = [];
-    core.call.mockImplementation(async () => found({ libraries }));
-    await press('The OneDrive folder of this computer');
-    vi.useFakeTimers();
-    try {
-      await press('No, another one already does');
-      await shows('Waiting for the files of your other computer.');
-      await shows('with the same OneDrive as here: mai@example.com');
-      await vi.advanceTimersByTimeAsync(6000);
-      expect(text()).toContain('Waiting for the files');
-      libraries = [Date.now()];
-      await vi.advanceTimersByTimeAsync(3000);
-      await shows('There is a HuangNotes library here, stored since today.');
-      expect(text()).not.toContain('Type it again');
-    } finally {
-      vi.useRealTimers();
-    }
+  it('asks for the passphrase of a library that is there', async () => {
+    core.call.mockResolvedValue({ libraries: [Date.now()], known: false });
+    await press('This server');
+    await shows('There is a HuangNotes library here, stored since today.');
+    expect(text()).not.toContain('Type it again');
   });
 
-  it('says so if there is none, and leads back', async () => {
-    core.call.mockRejectedValue(new Error("OneDrive isn't set up on this computer."));
-    await press('The OneDrive folder of this computer');
-    await shows("OneDrive isn't set up on this computer.");
+  it('says what is wrong, and leads back', async () => {
+    core.call.mockRejectedValue(new Error('This is connected already.'));
+    await press('This server');
+    await shows('This is connected already.');
     await press('Back');
     await shows('Choose where your notes meet.');
   });

@@ -50,6 +50,9 @@ pub struct Crumb {
     /// How texts inside this note are set, if it decides that for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub look: Option<Value>,
+    /// The language that a book is written in, if it says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -119,6 +122,7 @@ struct RowMeta {
     status: Option<String>,
     include: Option<bool>,
     look: Option<Value>,
+    language: Option<String>,
 }
 
 const LIVE: &str = "n.trashed_at IS NULL AND n.purged = 0";
@@ -193,6 +197,7 @@ fn crumb(db: &Connection, key: Option<&Keyring>, id: &str) -> Result<Crumb> {
             color: meta.color,
             outside: meta.include == Some(false),
             look: meta.look.filter(|look| goes_inside(&kind, look)),
+            language: meta.language,
             kind,
         })
     })?)
@@ -981,6 +986,8 @@ mod tests {
         let looks: Vec<_> = lib.note(&scene).unwrap().places.remove(0).into_iter().map(|c| c.look).collect();
         // The part keeps its size to itself.
         assert_eq!(looks, [Some(json!({ "size": 21 })), None, Some(json!({ "size": 16, "inside": true }))]);
+        lib.set_meta(&book, json!({ "language": "de" }).as_object().unwrap()).unwrap();
+        assert_eq!(lib.note(&scene).unwrap().places[0][0].language.as_deref(), Some("de"));
     }
 
     #[test]

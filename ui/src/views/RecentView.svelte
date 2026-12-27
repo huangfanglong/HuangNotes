@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { call, desktop } from '../lib/api';
+  import { call } from '../lib/api';
   import { actions } from '../lib/commands';
   import { listIcon } from '../lib/icons';
   import { library } from '../lib/state/library.svelte';
@@ -57,14 +57,14 @@
         <li>
           <div>
             <h2>Bring in what you have</h2>
-            <p>Word, EPUB, Markdown, HTML and plain text{desktop ? ', or a whole folder of them' : ''}.</p>
+            <p>Word, EPUB, Markdown, HTML and plain text.</p>
           </div>
           <Button icon="download-simple" onclick={() => ask.importFiles()}>Import</Button>
         </li>
         <li>
           <div>
             <h2>Open your notes from another device</h2>
-            <p>Sign in to the Telegram account, Proton Mail or server they sync with.</p>
+            <p>Connect the place they sync with: this server, Telegram or Proton Mail.</p>
           </div>
           <Button icon="cloud" onclick={() => workspace.visit({ name: 'settings', section: 'sync' })}>Connect</Button>
         </li>

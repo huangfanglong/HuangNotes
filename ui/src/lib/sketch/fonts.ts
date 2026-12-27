@@ -3,7 +3,7 @@
  * numbers its own few. All others are added to its lists by name, and a text in a
  * sketch names its font in the same way.
  */
-import { FACES, faceCss, fonts, packedFace, type Face, type OwnFace } from '../faces';
+import { FACES, faceCss, packedFace, usedFonts, type Face, type OwnFace } from '../faces';
 
 /** One of the tool's own by number, any other by name. */
 export type FontId = number | string;
@@ -74,7 +74,7 @@ export class SketchFonts {
     // It may be installed here as well.
     if (typeof families[name] === 'number') return families[name];
     const before = added.get(name);
-    // The list of this computer doesn't know that the font was copied before.
+    // Only its name says less than what is known of it already.
     if (before && typeof face === 'object' && !face.files.length) return name;
     if (before) delete families[before.css];
     const css = bare(faceCss(face));
@@ -103,12 +103,11 @@ export class SketchFonts {
     await Promise.all([...ids].map((id) => this.ready(id)));
   }
 
-  /** Looks for the files of fonts, in other notes and then on this computer. */
+  /** Looks for the files of fonts in other notes. */
   async #find(faces: OwnFace[]): Promise<void> {
-    const [used, installed] = await Promise.all([fonts.used(), fonts.installed()]);
+    const used = await usedFonts();
     for (const { name } of faces) {
-      const here = installed.find((font) => font.name === name);
-      const found = used.find((face) => face.name === name) ?? (here && (await fonts.take(here)));
+      const found = used.find((face) => face.name === name);
       if (found) await this.ready(this.add(found));
     }
   }

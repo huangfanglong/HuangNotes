@@ -1,7 +1,7 @@
 # Architecture
 
-HuangNotes is a Rust core with a Svelte interface. The desktop app (Tauri 2) and
-the self-hosted server run the same core and show the same interface.
+HuangNotes is a Rust core with two interfaces: the desktop app has one in Rust,
+the self-hosted server shows a page in Svelte.
 
 | Path | What it holds |
 |---|---|
@@ -11,21 +11,9 @@ the self-hosted server run the same core and show the same interface.
 | `crates/core` | The library: SQLite, tree, content, history, search, files, encryption, sync engine. |
 | `crates/app` | Commands the interface calls, and the background sync manager. |
 | `crates/server` | HTTP: interface, commands, media, sync hub, web clipper endpoint. |
-| `desktop` | Tauri shell. |
-| `ui` | Interface. |
+| `native`, with `crates/base`, `editor`, `sheet`, `boards`, `sketch`, `ui` | The desktop app, with its interface in Rust. See [rune.md](rune.md). |
+| `ui` | The page that a server shows, in Svelte. |
 | `clipper` | Browser extension. |
-
-## The desktop window
-
-The interface draws the strip at the top, so the window has no title bar on
-Windows and Linux (`tauri.conf.json`; `tauri.macos.conf.json` leaves a Mac its
-own). Empty parts of the strip carry `data-tauri-drag-region`. On Windows
-WebView2 makes a native caption of them, with everything that belongs to one:
-moving, a double click for the full size, the window's menu, snapping to an edge.
-
-Windows 11 offers its layouts only over a button that it knows. So
-`desktop/src/frame.rs` lays an empty window over the one on the page, which
-answers for it and tells the page what the pointer does there.
 
 ## Document format
 
@@ -104,6 +92,9 @@ describes every table.
   the font say whether it may be embedded in a document that is edited elsewhere;
   otherwise `files` stays empty. `crates/app/src/fonts` finds the fonts of the
   computer, `crates/core/src/fonts.rs` takes one out of a collection.
+- **Shapes for sketches.** Each shape that is kept for all sketches is a shared
+  setting of its own, `shape:` and a name, with `created` and its `elements`. One
+  that was removed is `null`. Only the desktop app shows them.
 - **Fonts in sketches.** Excalidraw numbers its own fonts and has a list of them
   inside. `ui/src/lib/sketch/fonts.ts` adds all others there by name, so a text
   says `"fontFamily": "Georgia"`, and `fonts` at the top of the sketch has the

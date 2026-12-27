@@ -1,0 +1,4 @@
+[
+  { "t": 0.1, "type": "tap", "key": "D8" },
+  { "t": 0.2, "type": "type", "text": "=SUM(B2:B6)/C3+E4", "every": 0.01 }
+]

@@ -1,0 +1,4 @@
+[
+  { "t": 0.1, "type": "tap", "key": "A10" },
+  { "t": 0.3, "type": "tap", "key": "words" }
+]

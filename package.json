@@ -8,8 +8,6 @@
     "build": "node ui/scripts/sketch-fonts.js && vite build ui",
     "check": "svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p clipper/jsconfig.json",
     "test": "vitest run --root ui && vitest run --root clipper",
-    "desktop": "tauri dev",
-    "desktop:build": "tauri build",
     "clipper": "node clipper/build.js"
   },
   "dependencies": {
@@ -21,9 +19,6 @@
     "@fontsource-variable/vollkorn": "^5.3.1",
     "@fontsource/gentium-book-plus": "^5.3.1",
     "@phosphor-icons/core": "^2.1.1",
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
-    "@tauri-apps/plugin-opener": "^2.7.3",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
@@ -49,7 +44,6 @@
     "@excalidraw/mermaid-to-excalidraw": "file:ui/vendor/no-mermaid",
     "@mozilla/readability": "^0.6.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
-    "@tauri-apps/cli": "^2.13.1",
     "@types/d3-force": "^3.0.10",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",

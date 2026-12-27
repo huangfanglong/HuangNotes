@@ -16,7 +16,7 @@
 {/snippet}
 
 <nav aria-label="Tools" data-shell>
-  <div class="corner" data-tauri-drag-region>
+  <div class="corner">
     <IconButton icon="sidebar-simple" label={actions.tree.label} shortcut={actions.tree.shortcut} size={20} side="right" onclick={ontree} />
   </div>
   {@render tool(actions.newNote)}

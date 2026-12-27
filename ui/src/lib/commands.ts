@@ -1,5 +1,5 @@
 /** What can be done from the keyboard, the bar at the side and the switcher. */
-import { call, desktop } from './api';
+import { call } from './api';
 import { library } from './state/library.svelte';
 import { sessions } from './state/session.svelte';
 import { settings } from './state/settings.svelte';
@@ -39,9 +39,6 @@ const inBook = () => workspace.book !== null;
 const onNote = () => workspace.pane.view.name === 'note';
 const onText = () => onNote() && sessions.get(workspace.noteId!)?.note?.kind === 'text';
 
-/** Browsers keep these keys for their own tabs. */
-const own = (keys: string) => (desktop ? keys : undefined);
-
 async function newInside(): Promise<void> {
   await attempt(() => workspace.create(workspace.noteId ?? library.shelf));
 }
@@ -77,15 +74,16 @@ export const actions = {
   newSketch: { label: 'New sketch', icon: 'scribble-loop', words: 'drawing diagram create', run: make('sketch') },
   newMap: { label: 'New relation map', icon: 'graph', words: 'connections characters create', run: make('map') },
   newBook: { label: 'New book', icon: 'book', words: 'novel manuscript create', run: () => ask.newBook() },
-  importFiles: { label: 'Import', icon: 'download-simple', words: 'files folder word docx epub markdown html manuscript', run: () => ask.importFiles() },
+  importFiles: { label: 'Import', icon: 'download-simple', words: 'files word docx epub markdown html manuscript', run: () => ask.importFiles() },
   goTo: { label: 'Go to a note', icon: 'paper-plane-tilt', shortcut: 'Mod+K', words: 'open jump', run: () => (workspace.switcher = true) },
   search: { label: 'Search all text', icon: 'magnifying-glass', shortcut: 'Mod+Shift+F', words: 'find', run: () => ask.search() },
   recent: { label: 'Recent notes', icon: 'clock', words: 'start home last edited', run: () => workspace.visit({ name: 'recent' }) },
-  newTab: { label: 'New tab', icon: 'tabs', shortcut: own('Mod+T'), run: () => workspace.add() },
-  closeTab: { label: 'Close this tab', icon: 'x', shortcut: own('Mod+W'), run: () => workspace.shut() },
-  reopenTab: { label: 'Open the closed tab again', icon: 'arrow-u-up-left', shortcut: own('Mod+Shift+T'), when: () => workspace.reopens, run: () => workspace.reopen() },
-  nextTab: { label: 'Next tab', icon: 'arrow-right', shortcut: own('Mod+Tab'), when: () => workspace.tabs.length > 1, run: () => workspace.cycle(1) },
-  lastTab: { label: 'Previous tab', icon: 'arrow-left', shortcut: own('Mod+Shift+Tab'), when: () => workspace.tabs.length > 1, run: () => workspace.cycle(-1) },
+  // Browsers keep the usual keys for their own tabs.
+  newTab: { label: 'New tab', icon: 'tabs', run: () => workspace.add() },
+  closeTab: { label: 'Close this tab', icon: 'x', run: () => workspace.shut() },
+  reopenTab: { label: 'Open the closed tab again', icon: 'arrow-u-up-left', when: () => workspace.reopens, run: () => workspace.reopen() },
+  nextTab: { label: 'Next tab', icon: 'arrow-right', when: () => workspace.tabs.length > 1, run: () => workspace.cycle(1) },
+  lastTab: { label: 'Previous tab', icon: 'arrow-left', when: () => workspace.tabs.length > 1, run: () => workspace.cycle(-1) },
   back: { label: 'Back', icon: 'arrow-left', shortcut: 'Alt+ArrowLeft', run: () => workspace.pane.step('back') },
   forward: { label: 'Forward', icon: 'arrow-right', shortcut: 'Alt+ArrowRight', run: () => workspace.pane.step('forward') },
   replace: {

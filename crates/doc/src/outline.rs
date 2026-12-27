@@ -184,7 +184,7 @@ fn sections(mut blocks: Vec<Value>, mut found: Imported, deepest: Option<i64>) -
     let clean = |text: Option<String>| text.map(|t| one_line(&t)).filter(|t| !t.is_empty());
     (found.title, found.author) = (clean(found.title), clean(found.author));
     if let Some(title) = take_title(&mut blocks, found.title.as_deref()) {
-        found.title = Some(title);
+        (found.title, found.titled) = (Some(title), true);
     }
     let mut levels = levels(&blocks);
     match deepest {

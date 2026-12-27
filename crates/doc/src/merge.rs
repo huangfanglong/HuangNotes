@@ -7,7 +7,7 @@ use serde_json::Value;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 use crate::inline::{Token, tokens, untokenize};
-use crate::{canonical, children};
+use crate::{bare, canonical, children};
 
 pub struct Merged {
     pub doc: Value,
@@ -20,8 +20,7 @@ pub struct Merged {
 /// on the documents and on which of them is newer, so two devices that merge
 /// the same pair arrive at the same text.
 pub fn merge(base: &Value, older: &Value, newer: &Value) -> Merged {
-    let keys = |doc: &Value| children(doc).iter().map(canonical).collect::<Vec<_>>();
-    let (b, o, n) = (keys(base), keys(older), keys(newer));
+    let (b, o, n) = (keys(children(base)), keys(children(older)), keys(children(newer)));
     let mut content = Vec::new();
     let mut conflicts = 0;
     for chunk in diff3(&b, &o, &n) {
@@ -50,10 +49,14 @@ pub fn merge(base: &Value, older: &Value, newer: &Value) -> Merged {
     Merged { doc, conflicts }
 }
 
+/// What each block says, to compare it with others.
+fn keys(blocks: &[Value]) -> Vec<String> {
+    blocks.iter().map(|block| canonical(&bare(block))).collect()
+}
+
 /// What both sides added in the same place. Where that is the same, one of them
 /// may have it from the other, so it comes once.
 fn both(older: &[Value], newer: &[Value]) -> Vec<Value> {
-    let keys = |side: &[Value]| side.iter().map(canonical).collect::<Vec<_>>();
     let mut out = Vec::new();
     for op in capture_diff_slices(Algorithm::Myers, &keys(older), &keys(newer)) {
         out.extend_from_slice(&older[op.old_range()]);
@@ -66,10 +69,11 @@ fn both(older: &[Value], newer: &[Value]) -> Vec<Value> {
 
 /// Merges one block. The flag is set when words clash.
 fn merge_block(base: &Value, older: &Value, newer: &Value) -> (Value, bool) {
-    if older == newer || older == base {
+    let (b, o, n) = (bare(base), bare(older), bare(newer));
+    if o == n || o == b {
         return (newer.clone(), false);
     }
-    if newer == base {
+    if n == b {
         return (older.clone(), false);
     }
     let shell = |block: &Value| {
@@ -79,11 +83,11 @@ fn merge_block(base: &Value, older: &Value, newer: &Value) -> (Value, bool) {
         }
         shell
     };
-    let same_shell = shell(base) == shell(older) && shell(base) == shell(newer);
+    let same_shell = shell(&b) == shell(&o) && shell(&b) == shell(&n);
     if !same_shell || !crate::is_textblock(base) {
         return (newer.clone(), true);
     }
-    let (b, o, n) = (tokens(base), tokens(older), tokens(newer));
+    let (b, o, n) = (tokens(&b), tokens(&o), tokens(&n));
     let mut out: Vec<Token> = Vec::new();
     for chunk in diff3(&b, &o, &n) {
         match chunk {
@@ -207,6 +211,40 @@ mod tests {
     fn reports_a_clash_and_keeps_the_newer_words() {
         check(&["He ran."], &["He walked."], &["He crawled."], &["He crawled."], 1);
         check(&["a", "b"], &["a1", "a2", "b1"], &["z"], &["z"], 1);
+    }
+
+    /// A paragraph as importers write it, or as the editors do.
+    fn linked(text: &str, by_editor: bool) -> Value {
+        let mut link = json!({"href":"https://example.org/"});
+        let mut block = json!({"type":"paragraph"});
+        if by_editor {
+            block["attrs"] = json!({"textAlign":null});
+            for name in ["target", "rel", "class", "title"] {
+                link[name] = Value::Null;
+            }
+        }
+        block["content"] = json!([
+            {"type":"text","text":"See "}, {"type":"text","text":text,"marks":[{"type":"link","attrs":link}]}]);
+        block
+    }
+
+    #[test]
+    fn spelling_out_what_is_usual_is_no_change() {
+        let page = |lines: [&str; 4], by_editor: bool| {
+            let blocks = lines.iter().map(|line| linked(line, by_editor)).collect::<Vec<_>>();
+            json!({"type":"doc","content":blocks})
+        };
+        // Both devices edited a note as it came from a file. Their editors wrote every
+        // attribute of it, also where nobody touched anything.
+        let base = page(["one", "two", "rain at night", "four"], false);
+        let older = page(["one!", "two", "cold rain at night", "four"], true);
+        let newer = page(["one", "two", "rain at dawn", "four?"], true);
+        let merged = merge(&base, &older, &newer);
+        assert_eq!(merged.conflicts, 0);
+        assert_eq!(plain(&merged.doc), "See one!\nSee two\nSee cold rain at dawn\nSee four?");
+        // The other device may not have an editor open at all.
+        let merged = merge(&base, &base, &newer);
+        assert_eq!((merged.conflicts, &merged.doc), (0, &newer));
     }
 
     #[test]

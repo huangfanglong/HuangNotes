@@ -32,7 +32,7 @@ it('says how long each note stays', async () => {
 });
 
 it('waits for the sync as long as another device may have taken a note out', async () => {
-  library.remotes = [{ id: 1, kind: 'onedrive', state: 'offline' } as SyncStatus];
+  library.remotes = [{ id: 1, kind: 'telegram', state: 'offline' } as SyncStatus];
   flushSync();
   await vi.waitFor(() => expect(lefts().at(-1)).toBe('Goes after the next sync'));
 });

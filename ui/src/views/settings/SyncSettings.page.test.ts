@@ -10,8 +10,8 @@ import { question } from '../../lib/ui/ask.svelte';
 import SyncSettings from './SyncSettings.svelte';
 
 const place = (other: Partial<NonNullable<SyncStatus['other']>>): SyncStatus => ({
-  id: 7, kind: 'onedrive', name: 'mai@example.com', state: 'idle', message: null, progress: null, syncedAt: Date.now(), waiting: 0,
-  stored: 1000, uploading: null, other: { id: 'x', createdAt: Date.now(), older: true, apart: false, ...other },
+  id: 7, kind: 'telegram', name: 'Mai', state: 'idle', message: null, progress: null, syncedAt: Date.now(), waiting: 0,
+  stored: 1000, other: { id: 'x', createdAt: Date.now(), older: true, apart: false, ...other },
 });
 
 let page: Record<string, unknown>;

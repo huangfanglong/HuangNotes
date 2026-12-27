@@ -2,7 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const core = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), call: core.call, desktop: true, mediaUrl: (hash: string) => `media:${hash.slice(0, 1)}` }));
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), call: core.call, mediaUrl: (hash: string) => `media:${hash.slice(0, 1)}` }));
 
 import { faceCss, packedFace, retryFonts, type Face, type OwnFace } from './faces';
 import FaceField from './ui/FaceField.svelte';
@@ -109,7 +109,7 @@ describe('the list of typefaces', () => {
   const names = () => [...list().querySelectorAll('[role=option]')].map((one) => one.textContent!.trim());
 
   async function show(face: Face | null) {
-    core.call.mockImplementation(async (command: string) => (command === 'font.list' ? [{ name: 'Georgia', ...plain }, { name: 'Garamond', ...plain }] : []));
+    core.call.mockImplementation(async (command: string) => (command === 'font.used' ? [{ name: 'Georgia', ...plain }, { name: 'Garamond', ...plain }] : []));
     field = mount(FaceField, { target: document.body, props: { face, label: 'Font', more: [{ ...plain, name: 'Hand', files: [] }], ontry, onchoose: () => {}, onopen } });
     flushSync();
     toggle('open');

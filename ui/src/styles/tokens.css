@@ -8,7 +8,6 @@
  *   --page        what is written on, and dialogs
  *   --panel       side panel, hover on the page
  *   --well        pressed, tracks, quiet fills
- *   --leave       the button that closes the window, under the pointer
  *
  * The hue comes from accents.css. styles/contrast.test.ts checks every pair.
  */
@@ -31,7 +30,7 @@
   --r-2: 6px;
   --r-3: 10px;
 
-  /* Height of the strip at the top with the tabs and the window's buttons. */
+  /* Height of the strip at the top with the tabs. */
   --strip: 42px;
 
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -64,8 +63,6 @@
   --bad: oklch(0.47 0.12 25);
   --good-tint: oklch(0.925 0.025 155);
   --bad-tint: oklch(0.93 0.02 25);
-  --leave: oklch(0.52 0.15 26);
-  --leave-ink: oklch(0.98 0.005 26);
 
   /* Highlighters. */
   --mark-1: oklch(0.885 0.035 160);
