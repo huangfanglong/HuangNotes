@@ -1,12 +1,13 @@
 // Copies the fonts of the drawing tool into the app, so that it never fetches
-// them from the web. Its 13 MB handwriting font for Chinese is left out;
-// Chinese text in a sketch uses a font of the system.
+// them from the web. Two are left out: its 13 MB handwriting font for Chinese,
+// for which a sketch uses a font of the system, and a Liberation Sans from 2009,
+// whose license doesn't go together with the one of this app. Arial is as wide.
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const from = new URL('../../node_modules/@excalidraw/excalidraw/dist/', import.meta.url);
 const to = new URL('../public/excalidraw/', import.meta.url);
-const wanted = (path) => !path.includes('Xiaolai');
+const wanted = (path) => !/Xiaolai|Liberation/.test(path);
 
 await rm(to, { recursive: true, force: true });
 await cp(new URL('prod/fonts/', from), new URL('fonts/', to), { recursive: true, filter: wanted });
@@ -28,6 +29,7 @@ const rules = Object.entries(fonts).flatMap(([family, files]) =>
     .map(({ uri, descriptors: { weight = 400, unicodeRange = 'U+0-10FFFF' } = {} }) =>
       `@font-face { font-family: '${family}'; font-weight: ${weight}; font-display: swap; src: url('${uri}') format('woff2'); unicode-range: ${unicodeRange}; }`),
 );
+rules.push(`@font-face { font-family: 'Liberation Sans'; src: local('Arial'), local('Liberation Sans'), local('Helvetica'); }`);
 await writeFile(new URL('fonts.css', to), `${rules.join('\n')}\n`);
 console.log(`${rules.length} files with sketch fonts are in ${fileURLToPath(to)}`);
 

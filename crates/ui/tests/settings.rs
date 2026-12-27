@@ -172,6 +172,30 @@ fn all_shortcuts_are_listed() {
     );
 }
 
+#[test]
+fn the_license_and_the_parts_by_others_can_be_read() {
+    let mut desk = desk("license");
+    let (license, parts) = ("GNU AFFERO GENERAL PUBLIC LICENSE", "Gentium Book Plus");
+    assert!(desk.shows("Copyright © 2026") && desk.shows(license) && !desk.shows(parts), "{}", desk.words());
+    desk.click("read-parts");
+    assert!(desk.shows(parts) && !desk.shows(license), "{}", desk.words());
+    // It can be read to its last line, over all that is only set when it comes into sight.
+    let last = "OTHER DEALINGS IN THE FONT SOFTWARE.";
+    for _ in 0..400 {
+        if desk.shows(last) {
+            break;
+        }
+        desk.rt.wheel(900.0, 700.0, -900.0);
+        desk.settle();
+    }
+    assert!(desk.shows(last), "{}", desk.words());
+    desk.click("section-shortcuts");
+    assert!(!desk.shows(parts));
+    desk.click("section-license");
+    desk.click("read-license");
+    assert!(desk.shows(license) && !desk.shows(parts), "{}", desk.words());
+}
+
 fn place(other: Value) -> SyncStatus {
     let now = huangnotes_base::time::now();
     let mut there = json!({ "id": "x", "createdAt": now, "older": true, "apart": false });

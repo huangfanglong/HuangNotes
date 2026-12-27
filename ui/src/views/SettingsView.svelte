@@ -4,6 +4,7 @@
   import ClipperSettings from './settings/ClipperSettings.svelte';
   import DeviceSettings from './settings/DeviceSettings.svelte';
   import LibrarySettings from './settings/LibrarySettings.svelte';
+  import LicenseSettings from './settings/LicenseSettings.svelte';
   import ProtectionSettings from './settings/ProtectionSettings.svelte';
   import ShortcutSettings from './settings/ShortcutSettings.svelte';
   import SyncSettings from './settings/SyncSettings.svelte';
@@ -20,6 +21,7 @@
     { id: 'devices', label: 'Devices', view: DeviceSettings },
     { id: 'library', label: 'Library and backups', view: LibrarySettings },
     { id: 'shortcuts', label: 'Shortcuts', view: ShortcutSettings },
+    { id: 'license', label: 'License', view: LicenseSettings },
   ];
   let now = $state(untrack(() => section) ?? 'appearance');
   $effect(() => {

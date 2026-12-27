@@ -263,6 +263,7 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
         }
 
         "library.info" => return info(app, lib),
+        "license.text" => return Ok(crate::license::text(a.flag("parts")?)),
         "library.backup" => {
             desktop_only(app)?;
             lib.backup(&a.get::<PathBuf>("path")?)?;

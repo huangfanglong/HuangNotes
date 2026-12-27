@@ -32,6 +32,7 @@ for (const browser of /** @type {const} */ (['chrome', 'firefox'])) {
   await cp(join(here, 'src'), out, { recursive: true, filter: (path) => path !== join(here, 'src', 'page') });
   await cp(join(here, 'icon'), join(out, 'icon'), { recursive: true });
   await cp(license, join(out, 'readability-license.md'));
+  await cp(join(here, '../LICENSE'), join(out, 'license.txt'));
   await writeFile(join(out, 'page.js'), page);
   await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest(browser, version), null, 2)}\n`);
   console.log(`clipper/dist/${browser}`);

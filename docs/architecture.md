@@ -14,6 +14,7 @@ the self-hosted server shows a page in Svelte.
 | `native`, with `crates/base`, `editor`, `sheet`, `boards`, `sketch`, `ui` | The desktop app, with its interface in Rust. See [rune.md](rune.md). |
 | `ui` | The page that a server shows, in Svelte. |
 | `clipper` | Browser extension. |
+| `scripts` | Writes the libraries and their licenses into `THIRD_PARTY_NOTICES.md`, which the settings show (`crates/app/src/license.rs`). |
 
 ## Document format
 

@@ -2,13 +2,15 @@
   "name": "huangnotes",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite ui",
     "build": "node ui/scripts/sketch-fonts.js && vite build ui",
     "check": "svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p clipper/jsconfig.json",
     "test": "vitest run --root ui && vitest run --root clipper",
-    "clipper": "node clipper/build.js"
+    "clipper": "node clipper/build.js",
+    "notices": "node scripts/notices.js"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

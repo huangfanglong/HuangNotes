@@ -6,6 +6,7 @@ mod commands;
 mod error;
 mod fetch;
 mod fonts;
+mod license;
 pub mod media;
 mod onedrive;
 mod secrets;

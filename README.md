@@ -152,8 +152,22 @@ cargo test                        # test everything in Rust
 npm run dev                       # the server's page, needs a server on port 8470
 npm run check                     # check the types of the page and the clipper
 npm test                          # test both
+npm run notices                   # renew the list of parts by others
 ```
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together,
 [docs/rune.md](docs/rune.md) how the app's interface is made, and
 [DESIGN.md](DESIGN.md) how it looks and why.
+
+## License
+
+HuangNotes is free software under the [GNU Affero General Public License, version 3](LICENSE).
+You may use it for anything, change it and pass it on, also for money. If you give others a
+changed version, or let them use one over a network, they must be able to get its code under
+the same license. There is no warranty.
+
+This is about the app only. What you write with it is yours.
+
+Copyright © 2026 Huang Fang Long. The app contains fonts, icons and libraries by others,
+which keep [their own licenses](THIRD_PARTY_NOTICES.md). It shows all of this itself, in
+Settings, License.

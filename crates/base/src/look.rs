@@ -167,9 +167,21 @@ pub fn margin(page: f32) -> f32 {
     (page * 0.05).clamp(28.0, 64.0)
 }
 
+/// The width of a page on which a text can take this much.
+pub fn page_for(room: f32) -> f32 {
+    (room + 56.0).max(room / 0.9).min(room + 128.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_found_for_every_text() {
+        for width in [200.0, 504.0, 596.0, 720.0, 1152.0, 1800.0] {
+            assert!((room(page_for(width)) - width).abs() < 0.01, "{width}: {}", room(page_for(width)));
+        }
+    }
 
     fn usual() -> Look {
         Look {

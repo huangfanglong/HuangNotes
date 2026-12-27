@@ -3,6 +3,7 @@
 mod appearance;
 mod clipper;
 mod library;
+mod license;
 mod protection;
 mod setup;
 mod shortcuts;
@@ -28,9 +29,10 @@ pub enum Section {
     Clipper,
     Library,
     Shortcuts,
+    License,
 }
 
-const SECTIONS: [(Section, &str, &str); 7] = [
+const SECTIONS: [(Section, &str, &str); 8] = [
     (Section::Appearance, "section-appearance", "Appearance"),
     (Section::Text, "section-text", "Text"),
     (Section::Sync, "section-sync", "Sync"),
@@ -38,6 +40,7 @@ const SECTIONS: [(Section, &str, &str); 7] = [
     (Section::Clipper, "section-clipper", "Web clipper"),
     (Section::Library, "section-library", "Library and backups"),
     (Section::Shortcuts, "section-shortcuts", "Shortcuts"),
+    (Section::License, "section-license", "License"),
 ];
 
 pub struct SettingsPage {
@@ -49,6 +52,7 @@ pub struct SettingsPage {
     protection: protection::State,
     clipper: clipper::State,
     library: library::State,
+    license: license::State,
 }
 
 impl SettingsPage {
@@ -61,11 +65,13 @@ impl SettingsPage {
             protection: protection::State::default(),
             clipper: clipper::State::default(),
             library: library::State::default(),
+            license: license::State::default(),
         }
     }
 }
 
 pub fn close(w: &mut Window, id: Id<SettingsPage>) {
+    license::close(w, id);
     if let Some(page) = w.remove(id) {
         w.remove(page.lines);
     }
@@ -78,12 +84,16 @@ pub fn follow(w: &mut Window, id: Id<SettingsPage>, asked: Option<Section>, tx: 
     }
     page.asked = asked;
     let (section, lines) = (page.section, page.lines);
+    if section != Section::License {
+        license::close(w, id);
+    }
     match section {
         Section::Text => text::follow(w, lines),
         Section::Sync => sync::follow(w, id, tx),
         Section::Protection => protection::follow(w, id),
         Section::Clipper => clipper::follow(w, id),
         Section::Library => library::follow(w, id),
+        Section::License => license::follow(w, id),
         Section::Appearance | Section::Shortcuts => {}
     }
 }
@@ -109,7 +119,7 @@ fn buttons(all: impl IntoIterator<Item = El>) -> El {
     row().w_full().flex_wrap().gap(8.0).children(all)
 }
 
-pub fn view(w: &Window, id: Id<SettingsPage>, width: f32, _: &mut Cx<Window>) -> El {
+pub fn view(w: &Window, id: Id<SettingsPage>, width: f32, cx: &mut Cx<Window>) -> El {
     let t = &w.theme;
     let Some(page) = w.get(id) else { return col() };
     let narrow = width <= 760.0;
@@ -144,21 +154,26 @@ pub fn view(w: &Window, id: Id<SettingsPage>, width: f32, _: &mut Cx<Window>) ->
         col().w(196.0).h_full().pl(20.0).pr(8.0).py(24.0)
     };
     let list = list.role("navigation").label("Settings").gap(1.0).children(names);
+    let name = SECTIONS.iter().find(|(section, ..)| *section == page.section).map_or("", |(.., name)| name);
+    // Each section begins at its top.
+    let key = format!("settings-{}-{name}", id.number());
+    // The license is a long text, with tables.
+    let widest = if page.section == Section::License { 720.0 } else { 560.0 };
+    let wide = width - if narrow { 40.0 } else { 260.0 };
     let content = match page.section {
         Section::Appearance => appearance::view(w),
-        Section::Text => text::view(w, page.lines, (width - if narrow { 40.0 } else { 260.0 }).min(560.0)),
+        Section::Text => text::view(w, page.lines, wide.min(widest)),
         Section::Sync => sync::view(w, id),
         Section::Protection => protection::view(w, id),
         Section::Clipper => clipper::view(w, id),
         Section::Library => library::view(w, id),
         Section::Shortcuts => shortcuts::view(w),
+        Section::License => license::view(w, id, wide.min(widest), &key, cx),
     };
-    let name = SECTIONS.iter().find(|(section, ..)| *section == page.section).map_or("", |(.., name)| name);
-    let content = col().w_full().max_w(560.0).gap(20.0).child(heading(t, name, T6)).child(content);
-    let content = if narrow { content.max_w(600.0) } else { content };
+    let content = col().w_full().max_w(widest).gap(20.0).child(heading(t, name, T6)).child(content);
+    let content = if narrow { content.max_w(widest.max(600.0)) } else { content };
     let body = col().w_full().px(if narrow { 20.0 } else { 32.0 }).pt(if narrow { 12.0 } else { 24.0 }).pb(80.0);
-    // Each section begins at its top.
-    let body = scroller(&w.theme, format!("settings-{}-{name}", id.number()), body.child(content)).shrink().min_w(0.0);
+    let body = scroller(&w.theme, key, body.child(content)).shrink().min_w(0.0);
     let base = if narrow { col() } else { row() };
     base.w_full().grow(1.0).min_h(0.0).child(list).child(body)
 }

@@ -84,7 +84,7 @@ impl Core for Library {
     /// Files are called by their size, such as `480x320.png`.
     fn file(&self, hash: &str, _: Option<u32>, done: Done<Vec<u8>>) {
         if hash == FONT.repeat(64) {
-            return done.send(Ok(include_bytes!("../../fonts/liberation-sans.woff2").to_vec()));
+            return done.send(Ok(include_bytes!("../../fonts/cascadia.woff2").to_vec()));
         }
         if hash == "halves" {
             // The left half is red, the right one blue.

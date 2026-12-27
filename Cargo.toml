@@ -6,6 +6,7 @@ members = ["crates/*", "native"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
+license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
@@ -26,7 +27,17 @@ huangnotes-ui = { path = "crates/ui" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["woff2"] }
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 unicode-segmentation = "1"
-hypher = "0.1.8"
+# All its languages but Slovak, which is under the GPL. Nothing else here is, so the license of
+# the app can still be changed.
+hypher = { version = "0.1.8", default-features = false, features = [
+    "alloc", "afrikaans", "albanian", "assamese", "bengali", "belarusian", "bulgarian",
+    "catalan", "croatian", "czech", "danish", "dutch", "english", "estonian", "finnish",
+    "french", "galician", "georgian", "german", "greek", "gujarati", "hindi", "hungarian",
+    "icelandic", "italian", "kannada", "kurmanji", "latin", "lithuanian", "malayalam",
+    "marathi", "mongolian", "norwegian", "oriya", "panjabi", "polish", "portuguese", "russian",
+    "sanskrit", "serbian", "slovenian", "spanish", "swedish", "tamil", "telugu", "turkish",
+    "turkmen", "ukrainian",
+] }
 whatlang = "0.18"
 
 anyhow = "1"

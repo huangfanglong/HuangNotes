@@ -372,11 +372,13 @@ pub static INCLUDED: [Included; 8] = [
     Included {
         id: 9,
         name: "Liberation Sans",
-        family: family!("Liberation Sans"),
+        // Arial is as wide. The copy that Excalidraw has is from 2009, and its license doesn't
+        // go together with the one of this app.
+        family: "Arial, Liberation Sans, Helvetica, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, Segoe UI Emoji",
         weight: NORMAL,
         metrics: metrics(2048.0, 1854.0, 434.0, 1.15),
         offered: false,
-        files: &[file!("liberation-sans", [])],
+        files: &[],
     },
 ];
 
