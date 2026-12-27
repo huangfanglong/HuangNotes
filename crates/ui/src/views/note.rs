@@ -95,6 +95,9 @@ impl NotePage {
             session::edited(w, self.session, editor, tx.clock());
         }
         editor.set_readonly(w, note.trashed);
+        if let Some(spelling) = w.get(self.session).map(|session| session.spelling(w)) {
+            editor.set_spelling(w, spelling);
+        }
         editor.set_title(w, &title);
         self.set(w, editor);
         if let Some(count) = editor.count(w)
@@ -115,7 +118,6 @@ impl NotePage {
             readonly: session.trashed(),
             typewriter: settings(w).typewriter || workspace(w).focus,
             dim: settings(w).dim,
-            spelling: settings(w).spelling,
             print: editors::print(settings(w)),
             followed: !session.chapter() && library(w).holds(&session.id),
         };

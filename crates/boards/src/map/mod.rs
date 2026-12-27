@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use huangnotes_base::spelling::Spelling;
 use huangnotes_base::types::{Changes, GraphEdge};
 use huangnotes_base::{Id, Window, attempt, tasks, with};
 use rune::{TextEdit, Tx};
@@ -44,6 +45,7 @@ pub use view::view;
 pub struct RelationMap {
     map: Editing,
     title: String,
+    spelling: Spelling,
     readonly: bool,
     base: Base,
     glide: Glide,
@@ -73,6 +75,7 @@ impl RelationMap {
         Self {
             map: Editing::new(content),
             title: title.into(),
+            spelling: Spelling::default(),
             readonly,
             base: Base::new(0.7),
             glide: Glide::default(),
@@ -117,6 +120,17 @@ impl RelationMap {
             self.map.finish_text();
         }
         self.readonly = readonly;
+    }
+
+    pub fn set_spelling(&mut self, spelling: Spelling) {
+        self.spelling = spelling;
+    }
+
+    /// Whether misspelled words are marked in the text that is being written.
+    fn marks_words(&self) -> bool {
+        let items = self.items();
+        let texts = items.texts.iter().filter(|one| !one.open).map(|one| &one.text);
+        self.spelling.covers(&self.field.text, texts.chain(items.cards.iter().map(|card| &card.name)))
     }
 
     /// The note was renamed.

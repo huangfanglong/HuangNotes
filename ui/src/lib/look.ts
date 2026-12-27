@@ -12,6 +12,8 @@ export interface Look {
   /** How a paragraph is told from the one before. */
   paragraphs: 'indent' | 'space';
   justify: boolean;
+  /** Words that aren't in a dictionary are marked. */
+  spelling: boolean;
 }
 
 /** What a note has chosen for itself. */
@@ -36,7 +38,7 @@ export function readLook(value: unknown): OwnLook {
   }
   if (given.measure === 'full') out.measure = 'full';
   if (given.paragraphs === 'indent' || given.paragraphs === 'space') out.paragraphs = given.paragraphs;
-  for (const name of ['justify', 'inside'] as const) if (typeof given[name] === 'boolean') out[name] = given[name];
+  for (const name of ['justify', 'spelling', 'inside'] as const) if (typeof given[name] === 'boolean') out[name] = given[name];
   return out;
 }
 

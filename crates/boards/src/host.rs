@@ -26,8 +26,6 @@ pub struct Host {
     open: Open,
     centre: Centre,
     dragged: Dragged,
-    /// Whether fields underline words that the system doesn't know.
-    pub spelling: bool,
 }
 
 impl Default for Host {
@@ -46,17 +44,13 @@ impl Host {
         open: impl Fn(&mut Window, &str, Where, &mut Tx) + 'static,
         centre: impl Fn(&mut Window, &str, &mut Tx) + 'static,
     ) -> Self {
-        Self { open: Rc::new(open), centre: Rc::new(centre), dragged: Rc::new(|_| Vec::new()), spelling: false }
+        Self { open: Rc::new(open), centre: Rc::new(centre), dragged: Rc::new(|_| Vec::new()) }
     }
 
     /// Tells which notes something that is dragged stands for, such as a line of the tree.
     /// They can be dropped on a relation map.
     pub fn dragged(self, notes: impl Fn(&DragPayload) -> Vec<String> + 'static) -> Self {
         Self { dragged: Rc::new(notes), ..self }
-    }
-
-    pub fn spelling(self, spelling: bool) -> Self {
-        Self { spelling, ..self }
     }
 
     pub(crate) fn of(w: &Window) -> Self {

@@ -1,6 +1,7 @@
 //! The editors of notes. Nothing else in this crate knows which of them edits what.
 
 use huangnotes_base::look::Look;
+use huangnotes_base::spelling::Spelling;
 use huangnotes_base::types::{Changes, Kind};
 use huangnotes_base::{Id, Window};
 use huangnotes_boards::connections as graph;
@@ -41,7 +42,6 @@ pub struct Setting {
     pub typewriter: bool,
     /// Only the paragraph being written is as dark as usual.
     pub dim: bool,
-    pub spelling: bool,
     pub print: Print,
     /// The notes inside it are listed below it.
     pub followed: bool,
@@ -143,8 +143,7 @@ impl Editor {
     pub fn set(self, w: &mut Window, setting: Setting) {
         let Self::Text(id) = self else { return };
         let Some(text) = w.get_mut(id) else { return };
-        let Setting { look, in_book, scene_break, language, readonly, typewriter, dim, spelling, print, followed } =
-            setting;
+        let Setting { look, in_book, scene_break, language, readonly, typewriter, dim, print, followed } = setting;
         text.set(page::Setting {
             in_book,
             scene_break,
@@ -152,7 +151,6 @@ impl Editor {
             readonly,
             typewriter,
             dim,
-            spelling,
             print,
             followed,
             ..plain_setting(look)
@@ -167,6 +165,16 @@ impl Editor {
             Self::Mindmap(id) => drop(w.get_mut(id).map(|part| part.set_readonly(readonly))),
             Self::Map(id) => drop(w.get_mut(id).map(|part| part.set_readonly(readonly))),
             Self::Sketch(id) => drop(w.get_mut(id).map(|part| part.set_readonly(readonly))),
+        }
+    }
+
+    /// Where it marks misspelled words. Texts are told with everything else.
+    pub fn set_spelling(self, w: &mut Window, spelling: Spelling) {
+        match self {
+            Self::Text(_) | Self::Sketch(_) => {}
+            Self::Sheet(id) => drop(w.get_mut(id).map(|part| part.set_spelling(spelling))),
+            Self::Mindmap(id) => drop(w.get_mut(id).map(|part| part.set_spelling(spelling))),
+            Self::Map(id) => drop(w.get_mut(id).map(|part| part.set_spelling(spelling))),
         }
     }
 

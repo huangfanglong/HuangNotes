@@ -174,6 +174,7 @@ impl Settings {
             measure: self.measure,
             paragraphs: if indented { Paragraphs::Indent } else { Paragraphs::Space },
             justify: self.justify,
+            spelling: self.spelling,
         }
     }
 }

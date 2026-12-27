@@ -8,6 +8,7 @@ use futures::future::join_all;
 use futures::lock::Mutex;
 use huangnotes_base::api::{self, Result};
 use huangnotes_base::look::{Look, OwnLook};
+use huangnotes_base::spelling::Spelling;
 use huangnotes_base::tasks::{Timer, ms, spawn};
 use huangnotes_base::types::{Changes, Crumb, Kind, Meta, Note, Saved};
 use huangnotes_base::{CallError, Id, Window, time, with};
@@ -138,6 +139,11 @@ impl Session {
     /// The language of the book it belongs to.
     pub fn language(&self) -> Option<&str> {
         self.path().iter().rev().find_map(|crumb| crumb.language.as_deref())
+    }
+
+    /// Where misspelled words are marked in it.
+    pub fn spelling(&self, w: &Window) -> Spelling {
+        Spelling { on: self.look(w).spelling, language: self.language().map(str::to_owned) }
     }
 
     /// The note above that decides how this one is set, where it doesn't itself.

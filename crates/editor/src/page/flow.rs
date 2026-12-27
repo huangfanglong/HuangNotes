@@ -493,14 +493,14 @@ impl Letter<'_> {
 
 impl Flow {
     /// Visits every paragraph between two heights, also those in lists and tables.
-    pub fn texts(&self, from: f32, to: f32, visit: &mut dyn FnMut(Found)) {
-        fn walk(part: &Part, visit: &mut dyn FnMut(Found)) {
-            let start = part.pos + 1;
-            match &part.block.inside {
-                Inside::Words(words) => visit(Found { x: part.x, y: part.y, start, words, block: part.block }),
+    pub fn texts<'a>(&'a self, from: f32, to: f32, visit: &mut dyn FnMut(Found<'a>)) {
+        fn walk<'a>(part: &Part<'a>, visit: &mut dyn FnMut(Found<'a>)) {
+            let (start, block) = (part.pos + 1, part.block);
+            match &block.inside {
+                Inside::Words(words) => visit(Found { x: part.x, y: part.y, start, words, block }),
                 Inside::Figure { caption, .. } => {
                     let (rect, words) = &**caption;
-                    visit(Found { x: part.x + rect.x, y: part.y + rect.y, start, words, block: part.block });
+                    visit(Found { x: part.x + rect.x, y: part.y + rect.y, start, words, block });
                 }
                 Inside::Blocks(all) | Inside::Cells(super::block::Cells { cells: all, .. }) => {
                     all.iter().for_each(|child| walk(&inner(part, child), visit));

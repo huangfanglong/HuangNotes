@@ -1,16 +1,17 @@
 //! The menu of the text, and words that aren't in the dictionary.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use huangnotes_base::ui::menu::{At, Entry, Item};
-use huangnotes_base::{Id, Window, tasks};
+use huangnotes_base::{Id, Window, spelling, tasks};
 use rune::live::Wake;
 use rune::text::Affinity;
 use rune::{PointerEvent, Tx, spell};
 
 use super::act::{go, hit, on};
-use super::flow::{Flow, Under};
+use super::flow::{Flow, Found, Under};
 use super::shown::More;
 use super::text::Text;
 use super::{bars, paste, peek};
@@ -18,20 +19,36 @@ use crate::commands::select_all;
 use crate::model::{Kind, MarkKind};
 use crate::select::Selection;
 
+/// How far around a text others are asked for its language, in pixels.
+const AROUND: f32 = 600.0;
+
+/// The texts between two heights of the page whose words are looked up.
+fn judged<'a>(part: &Text, flow: &'a Flow, (from, to): (f32, f32)) -> Vec<Found<'a>> {
+    let mut all = Vec::new();
+    let setting = &part.setting;
+    if !setting.look.spelling || part.is_readonly() {
+        return all;
+    }
+    flow.texts(from, to, &mut |found| {
+        if found.block.node.kind() != Kind::CodeBlock {
+            all.push(found);
+        }
+    });
+    let texts: Vec<Rc<str>> = all.iter().map(|found| found.words.shown.whole().text.clone()).collect();
+    let is_judged = |at: usize| spelling::covers(&texts[at], spelling::around(&texts, at), setting.language.as_deref());
+    let mut places = 0..texts.len();
+    all.retain(|_| places.next().is_some_and(is_judged));
+    all
+}
+
 /// The words between two heights of the page that aren't in the dictionary. Those that
 /// nobody has looked up yet show when that has been done.
 pub(super) fn wrong(part: &Text, flow: &Flow, range: (f32, f32)) -> Vec<(Range<usize>, More)> {
     let mut all = Vec::new();
-    if !part.setting.spelling || part.is_readonly() {
-        return all;
-    }
     let wake: Arc<Wake> = Wake::new(tasks::redraw());
     // A word that is being written isn't wrong yet.
     let caret = part.state.selection().cursor().filter(|_| part.focused && part.writing);
-    flow.texts(range.0, range.1, &mut |found| {
-        if found.block.node.kind() == Kind::CodeBlock {
-            return;
-        }
+    for found in judged(part, flow, range) {
         let shown = found.words.shown.whole();
         for (from, to) in spell::misspelled(&shown.text, Some(&wake)).iter() {
             let (from, to) = (found.start + shown.at(*from), found.start + shown.at(*to));
@@ -39,17 +56,16 @@ pub(super) fn wrong(part: &Text, flow: &Flow, range: (f32, f32)) -> Vec<(Range<u
                 all.push((from..to, More::Wrong));
             }
         }
-    });
+    }
     all
 }
 
 /// The wrong word at a place, and where it is.
 fn wrong_at(part: &Text, pos: usize) -> Option<(String, usize, usize)> {
-    if !part.setting.spelling || part.is_readonly() {
-        return None;
-    }
     let flow = part.flow.borrow();
-    let found = flow.text_at(pos)?;
+    let here = flow.text_at(pos)?;
+    let near = judged(part, &flow, (here.y - AROUND, here.y + AROUND));
+    let found = near.iter().find(|found| found.start == here.start)?;
     let shown = found.words.shown.whole();
     let (from, to) = spell::misspelled_at(&shown.text, shown.place(pos - found.start))?;
     let place = |at: usize| found.start + shown.at(at);
@@ -157,4 +173,86 @@ fn entries(id: Id<Text>, part: &Text, at: Option<usize>) -> Vec<Entry> {
     });
     all.push(every.into());
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use huangnotes_base::face::Face;
+    use huangnotes_base::look::{Look, Measure, Paragraphs};
+    use huangnotes_base::testing::open;
+    use rune::{Cx, El, Runtime};
+    use serde_json::json;
+
+    use super::*;
+    use crate::page::{self, Setting, plain_setting};
+
+    const ENGLISH: &str = "The boats were tied up, and nobody on the pier knew why they had come so early.";
+    const VIETNAMESE: &str = "Không ai trên cầu tàu biết vì sao những chiếc thuyền lại đến sớm như vậy.";
+
+    fn root(w: &Window, cx: &mut Cx<Window>) -> El {
+        page::view(*w.the::<Id<Text>>(), w, cx, 900.0, "scroller")
+    }
+
+    /// The first word of a text, whatever it is.
+    fn first(text: &str) -> Vec<(usize, usize)> {
+        vec![(0, text.find(' ').unwrap_or(text.len()))]
+    }
+
+    /// A page with these paragraphs, on a computer with an English dictionary in which no word
+    /// is that begins one of them.
+    fn start(paragraphs: &[&str], change: impl FnOnce(&mut Setting)) -> Runtime<Window> {
+        let paragraphs = paragraphs.iter().map(|text| {
+            let kind = if text.starts_with("fn ") { "codeBlock" } else { "paragraph" };
+            json!({ "type": kind, "content": [{ "type": "text", "text": text }] })
+        });
+        let doc = json!({ "type": "doc", "content": paragraphs.collect::<Vec<_>>() });
+        let mut setting = plain_setting(Look {
+            face: Face::default(),
+            size: 19.0,
+            leading: 1.7,
+            measure: Measure::Characters(66.0),
+            paragraphs: Paragraphs::Space,
+            justify: false,
+            spelling: true,
+        });
+        change(&mut setting);
+        spelling::pretend(&["en-US"]);
+        open(root, (900.0, 1200.0), |w| {
+            let id = w.add(Text::new("n", &doc, setting));
+            w.set(id);
+        })
+    }
+
+    /// The paragraphs in which a word is marked. The menu has to know of the same.
+    fn marked(rt: &Runtime<Window>) -> Vec<usize> {
+        let _guard = spell::with_test_misspelled(first);
+        let part = rt.state.get(*rt.state.the::<Id<Text>>()).unwrap();
+        let flow = part.flow.borrow();
+        let marked: Vec<usize> =
+            wrong(part, &flow, (0.0, part.height())).iter().map(|(range, _)| flow.slot_at(range.start)).collect();
+        let mut start = 1;
+        let in_menu = part.state.doc().content().iter().enumerate().filter_map(|(at, block)| {
+            let found = wrong_at(part, start + 1).map(|_| at);
+            start += block.size();
+            found
+        });
+        assert_eq!(in_menu.collect::<Vec<_>>(), marked);
+        marked
+    }
+
+    #[test]
+    fn words_are_marked_only_where_there_is_a_dictionary() {
+        let all = [VIETNAMESE, "Ha ha!", ENGLISH, "Vorrun!", "fn main() {}", VIETNAMESE];
+        assert_eq!(marked(&start(&all, |_| {})), [2, 3]);
+        assert_eq!(marked(&start(&all, |setting| setting.look.spelling = false)), [0; 0]);
+        assert_eq!(marked(&start(&all, |setting| setting.readonly = true)), [0; 0]);
+    }
+
+    #[test]
+    fn the_language_of_the_book_counts_where_a_text_doesnt_tell() {
+        let few = ["Anh em", ENGLISH];
+        assert_eq!(marked(&start(&few[..1], |_| {})), [0]);
+        assert_eq!(marked(&start(&few[..1], |setting| setting.language = Some("vi".into()))), [0; 0]);
+        assert_eq!(marked(&start(&few, |setting| setting.language = Some("vi".into()))), [0, 1]);
+    }
 }

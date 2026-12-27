@@ -23,7 +23,6 @@ use crate::board::picker;
 use crate::board::ruler::{Type, ruler};
 use crate::board::space::{Point, Rect};
 use crate::board::wrap::balance;
-use crate::host::Host;
 
 const HELP: &str = "Arrow keys go from topic to topic. Enter adds a topic, Tab one inside, F2 edits, \
                     Space folds. Shift+Tab leaves the map.";
@@ -128,7 +127,7 @@ fn field(mindmap: &Mindmap, id: Id<Mindmap>, w: &Window) -> El {
         .color(t.ink)
         .caret(t.accent, t.selection())
         .outline(2.0, 1.0, t.accent)
-        .spellcheck(Host::of(w).spelling)
+        .spellcheck(mindmap.marks_words())
 }
 
 /// What of the board is in the window, and somewhat more.

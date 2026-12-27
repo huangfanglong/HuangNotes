@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use huangnotes_base::spelling::{Spelling, around};
 use huangnotes_base::types::Changes;
 use huangnotes_base::{Id, Window, tasks, with};
 use rune::{LiveRegion, TextEdit, Tx};
@@ -45,6 +46,7 @@ pub use view::{preview, view};
 pub struct Mindmap {
     map: Editing,
     title: String,
+    spelling: Spelling,
     readonly: bool,
     /// How many changes were to be saved when it could be edited last.
     kept: u64,
@@ -77,6 +79,7 @@ impl Mindmap {
         let mut mindmap = Self {
             map: Editing::new(content),
             title: title.into(),
+            spelling: Spelling::default(),
             readonly,
             kept: 0,
             unkept: 0,
@@ -132,6 +135,18 @@ impl Mindmap {
             self.unkept = self.map.edits - self.kept;
         }
         self.readonly = readonly;
+    }
+
+    pub fn set_spelling(&mut self, spelling: Spelling) {
+        self.spelling = spelling;
+    }
+
+    /// Whether misspelled words are marked in the topic that is being written.
+    fn marks_words(&self) -> bool {
+        let layout = self.layout();
+        let texts: Vec<&str> = layout.topics.iter().map(|one| &*one.topic.text).collect();
+        let place = layout.topics.iter().position(|one| one.id() == self.map.selected).unwrap_or(0);
+        self.spelling.covers(&self.field.text, around(&texts, place))
     }
 
     /// The note was renamed.

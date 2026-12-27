@@ -129,7 +129,7 @@ fn field(map: &RelationMap, id: Id<RelationMap>, w: &Window, at: Rect) -> El {
         .color(t.ink)
         .caret(t.accent, t.selection())
         .outline(2.0, 1.0, t.accent)
-        .spellcheck(Host::of(w).spelling)
+        .spellcheck(map.marks_words())
         .on_edit_opt(move |w: &mut Window| Some(&mut w.get_mut(id)?.field))
         .on_input_change(move |w: &mut Window, tx: &mut Tx| {
             act(id, w, tx, |map, _, _| map.map.write(&map.field.text));

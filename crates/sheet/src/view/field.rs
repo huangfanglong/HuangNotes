@@ -118,14 +118,14 @@ fn edit_mut(w: &mut Window, id: Id<Sheet>, place: Place) -> Option<&mut TextEdit
 
 /// One of the two fields, without a place or a box.
 pub fn field(s: &Scene, place: Place, font: TextStyle) -> El {
-    let Scene { sheet, t, id, spelling } = *s;
+    let Scene { sheet, t, id } = *s;
     let entry = &sheet.entry;
     let edit = if place == Place::Cell { &entry.over } else { &entry.bar };
     text_input(edit, font)
         .key(field_key(id, place))
         .read_only(sheet.is_readonly())
         .return_inserts_newline(true)
-        .spellcheck(spelling && !is_formula(&edit.text))
+        .spellcheck(!is_formula(&edit.text) && sheet.spelling.covers(&edit.text, sheet.near()))
         .no_focus_ring()
         .color(t.ink)
         .caret(t.accent, t.selection())

@@ -280,6 +280,11 @@ fn a_text_is_set_as_in_the_settings_until_it_has_its_own() {
     // One thing is as usual again, then all of it.
     desk.click("look-size-back");
     assert_eq!(meta(&desk, &id)["look"], json!({ "justify": true }));
+    desk.click("look-spelling");
+    assert_eq!(meta(&desk, &id)["look"], json!({ "justify": true, "spelling": false }));
+    assert!(!session(&desk, &id).spelling(desk.state()).on && settings(desk.state()).spelling);
+    desk.click("look-spelling-back");
+    assert_eq!(meta(&desk, &id)["look"], json!({ "justify": true }));
     desk.click("look-reset");
     assert!(meta(&desk, &id).get("look").is_none());
     desk.click("look-defaults");
@@ -295,7 +300,7 @@ fn a_text_follows_the_nearest_note_above_that_has_a_say() {
             "root",
             "book",
             "Book",
-            json!({ "look": { "size": 21, "face": "garamond", "paragraphs": "space" } }),
+            json!({ "look": { "size": 21, "face": "garamond", "paragraphs": "space", "spelling": false }, "language": "vi" }),
         );
         ids[1] = core.note(&ids[0], "text", "Part", json!({ "look": { "size": 17, "inside": true } }));
         ids[2] = core.note(&ids[1], "text", "Chapter", json!({ "look": { "leading": 1.4 } }));
@@ -309,6 +314,8 @@ fn a_text_follows_the_nearest_note_above_that_has_a_say() {
         (look.face.name(), look.size, look.leading, look.paragraphs),
         ("EB Garamond", 17.0, 1.4, Paragraphs::Space)
     );
+    let spelling = session(&desk, &ids[2]).spelling(desk.state());
+    assert_eq!((spelling.on, spelling.language.as_deref()), (false, Some("vi")));
     let text = desk.here("text");
     desk.click(&text);
     assert!(desk.shows("What you don't change here follows “Part”."), "{}", desk.words());

@@ -147,7 +147,10 @@ Different:
   them. The old version hides what Excalidraw offers for this.
 - What is dragged out of a text is always copied, never moved.
 - Long lines of code wrap, and wide tables are fitted to the page instead of being scrolled.
-- Misspelled words are marked in the whole text at once.
+- Misspelled words are marked in the whole text at once, but not in a language that the
+  system has no dictionary for (`crates/base/src/spelling.rs`). `whatlang` tells the language
+  of a paragraph. A few words don't tell it, so they follow what stands near them, and then the
+  language of the book.
 - Days and times are written the way Windows is set up.
 - A sketch opens with all of it in view, not at its real size. It keeps pictures in full size,
   where the old one made them smaller than 1440 pixels. Saved as PNG it has at most 8,000

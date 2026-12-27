@@ -42,6 +42,10 @@ old one before you start this one on the same computer.
   whole book. The page width can also be dragged: a line with a grip shows when
   the pointer comes near the left or right edge of the text. A double click on it
   goes back to the default.
+- Misspelled words are marked where Windows has a dictionary for the language of a
+  text, paragraph by paragraph. All others stay unmarked. "Check spelling" in
+  Settings, Text switches the marks off everywhere, the one behind Aa for a note or
+  a whole book. The page in a browser goes by the browser's own languages.
 - The list of typefaces has seven that come with the app and all fonts of the
   computer. A font you choose is stored with your notes and syncs with them, so
   devices without it show it as well. Fonts whose maker forbids copies stay where

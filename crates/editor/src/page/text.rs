@@ -41,7 +41,6 @@ pub struct Setting {
     pub typewriter: bool,
     /// Only the paragraph being written is as dark as usual.
     pub dim: bool,
-    pub spelling: bool,
     pub print: Print,
     pub placeholder: String,
     /// Something else comes below on the page, so little room is left free there.
@@ -644,7 +643,6 @@ pub fn plain_setting(look: Look) -> Setting {
         readonly: false,
         typewriter: false,
         dim: false,
-        spelling: false,
         print: Print::default(),
         placeholder: "Write, or type / to insert something".into(),
         followed: false,

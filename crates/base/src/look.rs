@@ -31,6 +31,8 @@ pub struct Look {
     pub measure: Measure,
     pub paragraphs: Paragraphs,
     pub justify: bool,
+    /// Words that aren't in a dictionary are marked.
+    pub spelling: bool,
 }
 
 /// What a note has chosen for itself.
@@ -42,6 +44,7 @@ pub struct OwnLook {
     pub measure: Option<Measure>,
     pub paragraphs: Option<Paragraphs>,
     pub justify: Option<bool>,
+    pub spelling: Option<bool>,
     /// Also for the notes inside. For a book that goes without saying.
     pub inside: Option<bool>,
 }
@@ -86,6 +89,7 @@ impl OwnLook {
                 _ => None,
             },
             justify: flag("justify"),
+            spelling: flag("spelling"),
             inside: flag("inside"),
         }
     }
@@ -101,6 +105,7 @@ impl OwnLook {
         put("measure", self.measure.map(Measure::write));
         put("paragraphs", self.paragraphs.map(|p| json!(if p == Paragraphs::Indent { "indent" } else { "space" })));
         put("justify", self.justify.map(Value::Bool));
+        put("spelling", self.spelling.map(Value::Bool));
         put("inside", self.inside.map(Value::Bool));
         if out.is_empty() { Value::Null } else { Value::Object(out) }
     }
@@ -119,6 +124,7 @@ impl Look {
         self.measure = own.measure.unwrap_or(self.measure);
         self.paragraphs = own.paragraphs.unwrap_or(self.paragraphs);
         self.justify = own.justify.unwrap_or(self.justify);
+        self.spelling = own.spelling.unwrap_or(self.spelling);
         self
     }
 
@@ -173,6 +179,7 @@ mod tests {
             measure: Measure::Characters(66.0),
             paragraphs: Paragraphs::Space,
             justify: false,
+            spelling: true,
         }
     }
 
@@ -185,6 +192,8 @@ mod tests {
         assert_eq!((own.paragraphs, own.face.clone(), own.inside), (Some(Paragraphs::Indent), None, Some(true)));
         assert_eq!(own.write(), json!({ "size": 32, "measure": "full", "paragraphs": "indent", "inside": true }));
         assert_eq!(OwnLook::read(Some(&json!(7))).write(), Value::Null);
+        let own = OwnLook::read(Some(&json!({ "spelling": false, "justify": "no" })));
+        assert_eq!((own.write(), usual().with(&own).spelling), (json!({ "spelling": false }), false));
     }
 
     #[test]

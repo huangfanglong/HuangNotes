@@ -110,9 +110,9 @@ class SettingsStore {
 
   /** How a text of this kind is set, unless the note says otherwise. */
   look(inBook: boolean): Look {
-    const { face, size, leading, measure, indent, justify } = this.all;
+    const { face, size, leading, measure, indent, justify, spelling } = this.all;
     const paragraphs = indent === 'everywhere' || (indent === 'books' && inBook) ? 'indent' : 'space';
-    return { face, size, leading, measure, paragraphs, justify };
+    return { face, size, leading, measure, paragraphs, justify, spelling };
   }
 
   set<K extends keyof Settings>(name: K, value: Settings[K]): void {

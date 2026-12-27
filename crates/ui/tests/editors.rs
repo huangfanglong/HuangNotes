@@ -3,8 +3,11 @@
 mod common;
 
 use common::*;
+use huangnotes_base::spelling::pretend;
 use huangnotes_base::testing::keys;
+use huangnotes_ui::state::settings::change;
 use huangnotes_ui::state::workspace::{View, workspace};
+use rune::spell::with_test_misspelled;
 use serde_json::{Value, json};
 
 fn note(desk: &Desk) -> Option<String> {
@@ -114,6 +117,43 @@ fn every_kind_of_note_opens_in_its_editor_and_is_saved() {
             _ => "rectangle",
         };
         assert!(content.contains(wanted), "{kind}: {content}");
+    }
+}
+
+/// Whether a word is marked in what is being written into a new note of this kind.
+fn marks_words(desk: &mut Desk, parent: &str, kind: &str, words: &str) -> bool {
+    let id = desk.core.note(parent, kind, &format!("{kind} {words}"), json!({}));
+    desk.go(&id);
+    desk.wait(0.3);
+    let canvas = desk.middle("canvas");
+    if kind == "map" {
+        desk.double_click_at((canvas.0 + 120.0, canvas.1 + 80.0));
+    } else {
+        desk.click_at(canvas);
+    }
+    desk.write(words);
+    assert!(desk.rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words))), "{kind}");
+    let marked = desk.rt.accessibility_tree().nodes.iter().any(|(_, node)| node.is_spelling_error());
+    desk.press("Enter");
+    marked
+}
+
+#[test]
+fn misspelled_words_are_marked_in_every_kind_of_note() {
+    // On a computer with an English dictionary, in which the first word never is.
+    pretend(&["en-US"]);
+    let _guard = with_test_misspelled(|text| text.find(' ').map(|end| (0, end)).into_iter().collect());
+    let (mut quiet, wrong, other) = (String::new(), "Recieved leters", "Những lá thư cuối cùng");
+    let mut desk = Desk::new(|core| {
+        quiet = core.note("root", "book", "Book", json!({ "look": { "spelling": false } }));
+    });
+    for kind in ["sheet", "mindmap", "map"] {
+        assert!(marks_words(&mut desk, "root", kind, wrong), "{kind}");
+        assert!(!marks_words(&mut desk, "root", kind, other), "{kind}: there is no dictionary for it");
+        assert!(!marks_words(&mut desk, &quiet, kind, wrong), "{kind}: the book doesn't want it");
+        change(&mut desk.rt.state, |all| all.spelling = false);
+        assert!(!marks_words(&mut desk, "root", kind, wrong), "{kind}: nobody wants it");
+        change(&mut desk.rt.state, |all| all.spelling = true);
     }
 }
 

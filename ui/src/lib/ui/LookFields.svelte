@@ -115,6 +115,13 @@
     <Toggle checked={look.justify} label="Straight right edge" onchange={(justify) => set({ justify })} />
     {@render back('justify', 'Right edge')}
   </div>
+  <!-- The page of the settings has it among what happens while typing. -->
+  {#if own}
+    <div class="toggle">
+      <Toggle checked={look.spelling} label="Check spelling" onchange={(spelling) => set({ spelling })} />
+      {@render back('spelling', 'Spelling')}
+    </div>
+  {/if}
 </div>
 
 <style>

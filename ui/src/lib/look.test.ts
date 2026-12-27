@@ -56,20 +56,20 @@ describe('a typeface', () => {
 
 describe('text settings', () => {
   it('keep to their limits, whatever another device sends', () => {
-    expect(readLook({ size: 900, leading: 0, measure: '66', justify: 'yes', paragraphs: 'none', face: 'x', inside: true })).toEqual({ size: 32, leading: 1.3, inside: true });
+    expect(readLook({ size: 900, leading: 0, measure: '66', justify: 'yes', spelling: 0, paragraphs: 'none', face: 'x', inside: true })).toEqual({ size: 32, leading: 1.3, inside: true });
     expect(readLook(null)).toEqual({});
     expect([5, 120, 9999, 'full', 'wide', NaN].map((measure) => readLook({ measure }).measure)).toEqual([45, 120, 1000, 'full', undefined, undefined]);
   });
 
   it('become styles', () => {
-    expect(lookStyle({ face: 'garamond', size: 20, leading: 1.5, measure: 60, paragraphs: 'space', justify: false })).toBe(
+    expect(lookStyle({ face: 'garamond', size: 20, leading: 1.5, measure: 60, paragraphs: 'space', justify: false, spelling: true })).toBe(
       "--face: 'EB Garamond Variable'; --text-size: 22.4px; --leading: 1.5; --measure: 60",
     );
   });
 });
 
 describe('the page width', () => {
-  const look = (more: Partial<Look> = {}): Look => ({ face: 'literata', size: 20, leading: 1.7, measure: 66, paragraphs: 'space', justify: false, ...more });
+  const look = (more: Partial<Look> = {}): Look => ({ face: 'literata', size: 20, leading: 1.7, measure: 66, paragraphs: 'space', justify: false, spelling: true, ...more });
 
   it('ends at the edges of the page', () => {
     // 1000 pixels less 50 at both sides, and letters of 9.36.
@@ -117,12 +117,12 @@ describe('a note', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
     core.call.mockReset();
     core.call.mockResolvedValue(null);
-    Object.assign(settings.all, { face: 'literata', size: 19, leading: 1.7, measure: 66, indent: 'books', justify: false });
+    Object.assign(settings.all, { face: 'literata', size: 19, leading: 1.7, measure: 66, indent: 'books', justify: false, spelling: true });
   });
 
   it('looks as in the settings until it is given its own', async () => {
     const session = await open({});
-    expect(session.look).toEqual({ face: 'literata', size: 19, leading: 1.7, measure: 66, paragraphs: 'space', justify: false });
+    expect(session.look).toEqual({ face: 'literata', size: 19, leading: 1.7, measure: 66, paragraphs: 'space', justify: false, spelling: true });
     expect([session.own, session.model]).toEqual([{}, null]);
     settings.all.size = 22;
     expect(session.look.size).toBe(22);
@@ -140,9 +140,10 @@ describe('a note', () => {
   });
 
   it('follows the nearest note above that has a say', async () => {
-    const places = [[crumb('Book', { size: 21, face: georgia, paragraphs: 'space' }, 'book'), crumb('Part', { size: 17, inside: true }), crumb('Chapter')]];
+    const book = { size: 21, face: georgia, paragraphs: 'space', spelling: false };
+    const places = [[crumb('Book', book, 'book'), crumb('Part', { size: 17, inside: true }), crumb('Chapter')]];
     const session = await open({ places, meta: { look: { leading: 1.4 } } });
-    expect(session.look).toMatchObject({ face: georgia, size: 17, leading: 1.4, measure: 66, paragraphs: 'space' });
+    expect(session.look).toMatchObject({ face: georgia, size: 17, leading: 1.4, measure: 66, paragraphs: 'space', spelling: false });
     expect(session.model?.title).toBe('Part');
   });
 

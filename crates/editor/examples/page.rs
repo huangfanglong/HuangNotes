@@ -33,6 +33,7 @@ fn look() -> Look {
         measure: Measure::Characters(66.0),
         paragraphs: Paragraphs::Space,
         justify: false,
+        spelling: false,
     }
 }
 

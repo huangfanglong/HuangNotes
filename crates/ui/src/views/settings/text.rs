@@ -67,6 +67,7 @@ pub fn view(w: &Window, lines: Id<Lines>, width: f32) -> El {
     let about = "The typeface goes along to your other devices. Size, spacing and page width stay with this one, because \
                  screens differ. A single note or a book can be set differently with the button Aa above it.";
     let typewriter = "The page moves, the line you write stays at one height. Always on in focus mode.";
+    let spelling = "With the dictionaries of your system. Text in a language it has none for isn't marked.";
     let day_help = "Shown next to today's count. Leave it empty for no goal.";
     rows()
         .child(sample(w, &Target::Defaults.look(w), false))
@@ -75,9 +76,7 @@ pub fn view(w: &Window, lines: Id<Lines>, width: f32) -> El {
         .child(title(w, "While typing"))
         .child(labelled(t, "Quotation marks", quotes, None, None))
         .child(switch("dashes", "Turn -- into — and ... into …", None, |all| &mut all.dashes))
-        .child(switch("spelling", "Check spelling", Some("With the dictionaries of your system."), |all| {
-            &mut all.spelling
-        }))
+        .child(switch("spelling", "Check spelling", Some(spelling), |all| &mut all.spelling))
         .child(switch("dim", "Dim everything but this paragraph", None, |all| &mut all.dim))
         .child(switch("typewriter", "Typewriter scrolling", Some(typewriter), |all| &mut all.typewriter))
         .child(labelled(t, "Words a day", day, Some(day_help), None))

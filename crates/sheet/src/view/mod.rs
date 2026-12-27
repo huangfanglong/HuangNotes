@@ -23,18 +23,12 @@ pub use field::Shifts;
 pub use huangnotes_base::ui::bars::Bars;
 pub use table::{preview, preview_rows};
 
-/// Whether fields underline words that the system doesn't know. They do unless the window
-/// has one of these that says otherwise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Spelling(pub bool);
-
 /// What every part of the view needs.
 #[derive(Clone, Copy)]
 struct Scene<'a> {
     sheet: &'a Sheet,
     t: &'a Theme,
     id: Id<Sheet>,
-    spelling: bool,
 }
 
 /// The name of a part in the window, where another sheet may stand beside this one.
@@ -48,8 +42,7 @@ fn field_key(id: Id<Sheet>, place: Place) -> String {
 
 pub fn view(id: Id<Sheet>, w: &Window, _: &mut Cx<Window>) -> El {
     let Some(sheet) = w.get(id) else { return el() };
-    let spelling = !w.has::<Spelling>() || w.the::<Spelling>().0;
-    let scene = Scene { sheet, t: &w.theme, id, spelling };
+    let scene = Scene { sheet, t: &w.theme, id };
     col()
         .key(key(id, "sheet"))
         .role("group")

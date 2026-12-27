@@ -82,12 +82,13 @@ pub fn set(w: &mut Window, target: Target, part: impl Fn(&mut OwnLook) + 'static
             if let Some(face) = own.face {
                 attempt(set_face(face));
             }
-            let OwnLook { size, leading, measure, justify, .. } = own;
+            let OwnLook { size, leading, measure, justify, spelling, .. } = own;
             change(w, move |all| {
                 all.size = size.unwrap_or(all.size);
                 all.leading = leading.unwrap_or(all.leading);
                 all.measure = measure.unwrap_or(all.measure);
                 all.justify = justify.unwrap_or(all.justify);
+                all.spelling = spelling.unwrap_or(all.spelling);
             });
         }
     }
@@ -103,6 +104,12 @@ fn back(w: &Window, target: Target, part: &str, what: &str, own: bool, clear: fn
         // Takes no height, so that nothing moves when it appears.
         el().h(0.0).items_center().child(button.on_press(move |w: &mut Window| set(w, target, clear)))
     })
+}
+
+/// A switch, with the way back to the default next to it.
+fn beside(switch: El, back: Option<El>) -> El {
+    let back = back.map(|back| el().pin(None, Some(17.0), Some(42.0), None).child(back));
+    el().w_full().child(switch).children(back)
 }
 
 fn top(w: &Window, label: &str, back: Option<El>) -> El {
@@ -253,11 +260,17 @@ pub fn view(w: &Window, fields: Fields) -> El {
         let back = has("paragraphs", "Paragraphs", own.paragraphs.is_some(), |own| own.paragraphs = None);
         col().w_full().gap(5.0).child(top(w, "Paragraphs", back)).child(choice)
     });
-    let justify = look.justify;
+    let (justify, spelling) = (look.justify, look.spelling);
     let edge = toggle(t, justify, "Straight right edge", None).key(target.key("justify"));
     let edge = edge.on_press(move |w: &mut Window, _: &mut Tx| set(w, target, move |own| own.justify = Some(!justify)));
-    let back = has("justify", "Right edge", own.justify.is_some(), |own| own.justify = None);
-    let back = back.map(|back| el().pin(None, Some(17.0), Some(42.0), None).child(back));
+    let edge = beside(edge, has("justify", "Right edge", own.justify.is_some(), |own| own.justify = None));
+    // The page of the settings has it among what happens while typing.
+    let words = matches!(target, Target::Note(_)).then(|| {
+        let words = toggle(t, spelling, "Check spelling", None).key(target.key("spelling"));
+        let turn = move |w: &mut Window, _: &mut Tx| set(w, target, move |own| own.spelling = Some(!spelling));
+        let back = has("spelling", "Spelling", own.spelling.is_some(), |own| own.spelling = None);
+        beside(words.on_press(turn), back)
+    });
     let page = draws.then(|| drawing(w, &look, page));
     col()
         .w_full()
@@ -267,7 +280,8 @@ pub fn view(w: &Window, fields: Fields) -> El {
         .child(range(w, target, leading, wide))
         .child(col().w_full().gap(9.0).child(range(w, target, measure, wide)).children(page))
         .child(paragraphs)
-        .child(el().w_full().child(edge).children(back))
+        .child(edge)
+        .children(words)
 }
 
 /// The words of an explanation below fields.

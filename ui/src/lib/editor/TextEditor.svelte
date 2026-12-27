@@ -225,7 +225,7 @@
   $effect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
-    dom.spellcheck = settings.all.spelling;
+    dom.spellcheck = look.spelling;
     if (language) dom.lang = language;
     dom.dataset.paragraphs = look.paragraphs;
     dom.dataset.divider = inBook ? 'scene' : 'line';

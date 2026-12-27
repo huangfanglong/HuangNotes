@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::ops::Range as Lines;
 use std::rc::Rc;
 
+use huangnotes_base::spelling::Spelling;
 use rune::TextEdit;
 use serde_json::Value;
 
@@ -14,6 +15,7 @@ use crate::content::Shape;
 use crate::dates::today;
 use crate::entry::{Entry, Place};
 use crate::geometry::{self, Edges, HEAD, ROW};
+use crate::lexer::is_formula;
 use crate::line::{Line, Tracks, draw_line};
 use crate::measure;
 use crate::pointer::Pull;
@@ -26,6 +28,8 @@ use crate::view::{Bars, Shifts};
 const AHEAD: (i32, i32) = (8, 2);
 /// Rows come and go in groups, so that most steps of scrolling need no new view.
 const GROUP: i32 = 4;
+/// How many rows above and below a cell are asked for the language of its text.
+const ROWS_NEAR: i32 = 12;
 /// The sheet grows by this much when its end comes near.
 const GROWTH: (i32, i32) = (100, 13);
 
@@ -87,6 +91,7 @@ pub struct Sheet {
     pub(crate) hand: Option<Place>,
     /// The day is watched by a task.
     pub(crate) watched: bool,
+    pub(crate) spelling: Spelling,
     readonly: bool,
     edits: u64,
     revision: u64,
@@ -132,6 +137,7 @@ impl Sheet {
             pull: Pull::default(),
             hand: None,
             watched: false,
+            spelling: Spelling::default(),
             readonly,
             edits: 0,
             revision: 0,
@@ -171,6 +177,19 @@ impl Sheet {
 
     pub fn set_readonly(&mut self, readonly: bool) {
         self.readonly = readonly;
+    }
+
+    pub fn set_spelling(&mut self, spelling: Spelling) {
+        self.spelling = spelling;
+    }
+
+    /// The texts in the rows around the selected cell, the nearest rows first.
+    pub(crate) fn near(&self) -> impl Iterator<Item = &str> {
+        let Position { row, .. } = self.selection.active;
+        let rows = std::iter::once(row).chain((1..=ROWS_NEAR).flat_map(move |far| [row - far, row + far]));
+        let right = self.table.shape().columns - 1;
+        let cells = rows.flat_map(move |row| self.table.filled(Range { top: row, left: 0, bottom: row, right }));
+        cells.map(|(_, cell)| cell.text()).filter(|text| !is_formula(text))
     }
 
     /// Dates in formulas move on when the day does.

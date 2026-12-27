@@ -40,4 +40,4 @@ mod view;
 
 pub use preview::to_csv;
 pub use sheet::Sheet;
-pub use view::{Spelling, enter, preview, preview_rows, view};
+pub use view::{enter, preview, preview_rows, view};

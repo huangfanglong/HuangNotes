@@ -11,6 +11,7 @@ pub mod keyboard;
 pub mod look;
 pub mod outside;
 pub mod pictures;
+pub mod spelling;
 pub mod tasks;
 pub mod testing;
 pub mod theme;

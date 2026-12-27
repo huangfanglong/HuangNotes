@@ -27,6 +27,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 unicode-segmentation = "1"
 hypher = "0.1.8"
+whatlang = "0.18"
 
 anyhow = "1"
 async-trait = "0.1"

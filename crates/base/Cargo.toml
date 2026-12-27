@@ -12,3 +12,4 @@ huangnotes-doc.workspace = true
 rune.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+whatlang.workspace = true
