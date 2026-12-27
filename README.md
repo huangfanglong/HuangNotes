@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="native/icon.svg" width="140" alt="The character 黃 in seal script, and a pencil">
+  <img src="native/icon.svg" width="128" alt="The character 黃 in seal script, and a pencil">
 </p>
 
 <h1 align="center">HuangNotes</h1>
