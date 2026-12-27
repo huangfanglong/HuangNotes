@@ -7,6 +7,8 @@ mod desktop;
 mod drag;
 mod frame;
 mod habits;
+#[cfg(windows)]
+mod icon;
 mod place;
 mod print;
 mod scrap;

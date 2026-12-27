@@ -30,7 +30,7 @@ for (const browser of /** @type {const} */ (['chrome', 'firefox'])) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await cp(join(here, 'src'), out, { recursive: true, filter: (path) => path !== join(here, 'src', 'page') });
-  await cp(join(here, 'icon'), join(out, 'icon'), { recursive: true, filter: (path) => !path.endsWith('.svg') });
+  await cp(join(here, 'icon'), join(out, 'icon'), { recursive: true });
   await cp(license, join(out, 'readability-license.md'));
   await writeFile(join(out, 'page.js'), page);
   await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest(browser, version), null, 2)}\n`);

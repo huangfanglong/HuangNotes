@@ -52,6 +52,7 @@ mod windows_only {
             crate::drag::attach(hwnd);
             self.paint(dark.unwrap_or(false));
             offer_layouts(hwnd, window, self.maximize.clone());
+            crate::icon::attach(hwnd);
         }
 
         /// The line around the window, and the one row of pixels that is left of the title
@@ -126,6 +127,11 @@ mod windows_only {
         }
         let on_button = w.0 == HTMAXBUTTON as usize;
         match message {
+            WM_GETICON => {
+                if let Some(icon) = crate::icon::asked(hwnd, w, l) {
+                    return icon;
+                }
+            }
             WM_NCHITTEST => {
                 let hit = unsafe { DefSubclassProc(hwnd, message, w, l) };
                 // The upper edge, where the window gets its size, is above the button.
