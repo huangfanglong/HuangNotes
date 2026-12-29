@@ -336,6 +336,21 @@ fn apply(rule: &Rule, e: &mut Edit, from: usize, to: usize) -> bool {
     e.changed()
 }
 
+/// How many letters before the caret are looked at. What is longer than that stays as it is.
+const SEEN: usize = 500;
+
+/// How far back from a position there is text and nothing else, such as a footnote.
+fn only_text_before(at: &Pos) -> usize {
+    let mut begin = 0;
+    at.parent().between(0, at.offset, &mut |node, pos, _| {
+        if !node.is_text() {
+            begin = pos + node.size();
+        }
+        false
+    });
+    at.offset - begin
+}
+
 /// Turns the text before the caret into something else, with what was typed in place of
 /// what is between two positions. With `enter`, this isn't written but counts as a space.
 fn run_rules(state: &mut State, from: usize, to: usize, typed: &str, enter: Option<usize>) -> Option<Applied> {
@@ -344,19 +359,22 @@ fn run_rules(state: &mut State, from: usize, to: usize, typed: &str, enter: Opti
     if in_code(&at) || beside.is_some_and(|node| node.marks().has(MarkKind::Code)) {
         return None;
     }
-    let mut text = at.parent().text_between(at.offset.saturating_sub(500), at.offset, "", &|node| {
+    let mut text = at.parent().text_between(0, at.offset, "", &|node| {
         if node.kind() == Kind::HardBreak { "\n".into() } else { "\u{fffc}".into() }
     });
+    // Places are counted in bytes, and many letters have several. A text cut inside of one would
+    // end the app, so this counts letters.
+    if let Some((begin, _)) = text.char_indices().rev().nth(SEEN - 1) {
+        text.drain(..begin);
+    }
     text.push_str(typed);
+    let only_text = only_text_before(&at);
     for rule in rules(&text).filter(|rule| enter.is_none_or(|turn| rule.turn() == turn)) {
         // What is written at once can hold more than what is turned.
         let Some(start) = (from + typed.len()).checked_sub(rule.len()) else { continue };
-        if start < from {
-            let Some(offset) = at.offset.checked_sub(from - start) else { continue };
-            let there = at.parent().text_between(offset, at.offset, "", &|_| String::new());
-            if there.len() != from - start || !text[text.len() - rule.len()..].starts_with(there.as_str()) {
-                continue;
-            }
+        // Anything else takes one place, but its sign is longer, so the start would be wrong.
+        if from.saturating_sub(start) > only_text {
+            continue;
         }
         let mut written = state.edit();
         if enter.is_none() {
@@ -574,4 +592,78 @@ fn changed_ranges(made: &Change) -> Vec<(usize, usize)> {
     }
     let inside = |a: &(usize, usize), b: &(usize, usize)| a != b && a.0 >= b.0 && a.1 <= b.1;
     all.iter().filter(|a| !all.iter().any(|b| inside(a, b))).copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{Press, press};
+
+    /// Has letters of one, two and three bytes. Typed with plain signs, it is printed like this.
+    const PRINTED: &str = "“Cơn mưa đã tạnh,” bà nói — ‘và không ai trên cầu tàu còn nhớ vì sao những chiếc \
+                           thuyền vẫn bị buộc lại…’ ";
+
+    /// The caret at the end of a paragraph.
+    fn behind(content: Value) -> State {
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": content }] });
+        let mut state = State::new(Node::read(&doc).unwrap());
+        let end = state.doc().content().size() - 1;
+        let mut edit = state.edit();
+        edit.caret(end);
+        state.apply(edit);
+        state
+    }
+
+    fn words(text: &str) -> Value {
+        json!({ "type": "text", "text": text })
+    }
+
+    fn typed(state: &mut State, text: &str) {
+        text.chars().for_each(|letter| drop(write(state, &letter.to_string(), Print::default())));
+    }
+
+    #[test]
+    fn a_paragraph_can_be_long_in_any_language() {
+        let plain = PRINTED.replace(['“', '”'], "\"").replace(['‘', '’'], "'").replace('—', "--").replace('…', "...");
+        let mut state = behind(json!([]));
+        for _ in 0..12 {
+            for letter in plain.chars() {
+                typed(&mut state, &letter.to_string());
+                // The return key looks at what stands before it as well.
+                press(&mut state.clone(), Press::Enter);
+            }
+        }
+        assert_eq!(state.doc().all_text(), PRINTED.repeat(12));
+    }
+
+    #[test]
+    fn signs_are_seen_after_a_long_text_and_around_one() {
+        let bold = |state: &State| {
+            let mut found = String::new();
+            state.doc().descendants(&mut |node, _, _| {
+                found += node.text().filter(|_| node.marks().has(MarkKind::Bold)).unwrap_or_default();
+                true
+            });
+            found
+        };
+        // So many letters are far more bytes, and it is the letters that count.
+        let passage: String = PRINTED.chars().cycle().take(SEEN - 10).collect::<String>().trim().into();
+        assert!(passage.len() > SEEN + 100);
+        for words_between in ["đậm", passage.as_str()] {
+            let mut state = behind(json!([words(&PRINTED.repeat(8))]));
+            typed(&mut state, &format!("**{words_between}**"));
+            assert_eq!(bold(&state), words_between);
+        }
+    }
+
+    #[test]
+    fn signs_around_more_than_text_stay() {
+        // A footnote is one place in the text, but its sign has the length of three.
+        for before in ["so ", "là ", "sự ", "“"] {
+            let footnote = json!({ "type": "footnote", "attrs": { "text": "a" } });
+            let mut state = behind(json!([words(&format!("{before}**đậm")), footnote, words("nữa*")]));
+            typed(&mut state, "*");
+            assert_eq!(state.doc().all_text(), format!("{before}**đậmnữa**"));
+        }
+    }
 }

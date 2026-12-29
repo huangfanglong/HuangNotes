@@ -35,6 +35,8 @@ impl Dice {
 }
 
 const LONG: &str = "The ferry left without her. She stood on the pier until the lamps along the far shore had gone out one by one, and only then did she notice that her hands had stopped shaking.";
+/// As long as paragraphs of a novel are, with letters of up to three bytes.
+const LONGER: &str = "“Cơn mưa đã tạnh,” bà nói — ‘khi họ đến bến cảng’… Không ai trên cầu tàu còn nhớ vì sao những chiếc thuyền vẫn bị buộc lại, và cũng chẳng ai hỏi. Người đàn ông già ngồi trên bậc đá, nhìn ra ngọn hải đăng đã tắt từ mùa đông năm trước, rồi chậm rãi kể rằng đêm ấy sóng cao đến nỗi nước tràn vào tận sân nhà thờ. Những đứa trẻ đứng quanh ông im lặng; chúng đã nghe câu chuyện này nhiều lần, nhưng lần nào ông cũng kể thêm một điều mà trước đó chưa từng nhắc đến.";
 
 fn beginning(dice: &mut Dice) -> Value {
     let cell = |text: &str| json!({ "type": "tableCell", "content": [p(text)] });
@@ -44,10 +46,11 @@ fn beginning(dice: &mut Dice) -> Value {
     let all = [
         p(LONG),
         p("Đêm ấy trời đổ mưa. 東京は雨。"),
+        p(LONGER),
         json!({ "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "A heading" }] }),
         json!({ "type": "bulletList", "content": [item("Salt"), item(LONG)] }),
         json!({ "type": "taskList", "content": [task("One"), task("Two")] }),
-        json!({ "type": "blockquote", "content": [p(LONG), p("Short")] }),
+        json!({ "type": "blockquote", "content": [p(LONGER), p("Short")] }),
         json!({ "type": "table", "content": [
             { "type": "tableRow", "content": [cell("a"), cell("b")] },
             { "type": "tableRow", "content": [cell(LONG), cell("")] }
@@ -122,6 +125,7 @@ const KEYS: &[&str] = &[
 const WORDS: &[&str] = &[
     "a",
     "é",
+    "ế",
     "漢",
     " ",
     " ",
@@ -145,6 +149,7 @@ const WORDS: &[&str] = &[
     "https://a.example/b ",
     "==m==",
     "word ",
+    "tương ",
     "👩‍👧 ",
     "\u{301}",
 ];
