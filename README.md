@@ -28,6 +28,10 @@ cargo build --release -p huangnotes-native
 That makes a single file, `target/release/HuangNotes.exe`, which you can copy to other
 Windows PCs. The app hasn't been tried on macOS or Linux.
 
+If the app ever closes by itself, `crashes.txt` next to `HuangNotes.exe` says what
+happened. Nobody gets it unless you send it. In a folder that only administrators can
+change, such as Program Files, the app can't write it, so it is next to your library then.
+
 It opens the notes of the older version, made with Tauri, and syncs with computers
 that still have it. Just don't run both at once on the same computer.
 
@@ -140,9 +144,6 @@ the extension. [clipper/README.md](clipper/README.md) has more.
 They are in `%LOCALAPPDATA%\com.huangfanglong.huangnotes\library`: the notes in
 `library.db`, pictures, videos and fonts in `files`, and daily copies of the notes in
 `backups`. To keep them somewhere else, set `HUANGNOTES_DATA` to another folder.
-
-If the app ever closes by itself, `crashes.txt` next to that folder says what happened.
-It stays on your computer.
 
 Everything you sync is encrypted. On your own computer only protected notes are, so
 anyone who can open that folder can read the others.

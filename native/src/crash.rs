@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use huangnotes_base::time;
 
-/// Beside the library, not in it: it is about this computer and stays there.
+/// It is beside the program, where people look for it.
 const FILE: &str = "crashes.txt";
 /// Once it is longer it begins anew. An error in the background can come again and again.
 const LONGEST: u64 = 500_000;
@@ -20,7 +20,8 @@ const LONGEST: u64 = 500_000;
 const SAID: usize = 300;
 
 struct Report {
-    file: PathBuf,
+    /// Where the file can be, the best place first.
+    folders: Vec<PathBuf>,
     /// Which program it was. That is found out at the start, because some errors leave little
     /// room for doing anything.
     program: String,
@@ -29,9 +30,20 @@ struct Report {
 static REPORT: OnceLock<Report> = OnceLock::new();
 
 /// From now on writes down every error that ends the program, or something it does in the
-/// background.
+/// background. Where nothing can be written beside the program, the file goes to the data.
 pub fn watch(data: &Path) {
-    let report = REPORT.get_or_init(|| Report { file: data.join(FILE), program: program() });
+    watch_in(folders(data));
+}
+
+fn folders(data: &Path) -> Vec<PathBuf> {
+    // On other systems programs are in folders that nobody opens.
+    let program = std::env::current_exe().ok().filter(|_| cfg!(windows));
+    let beside = program.and_then(|file| Some(file.parent()?.to_owned()));
+    beside.into_iter().chain([data.to_owned()]).collect()
+}
+
+fn watch_in(folders: Vec<PathBuf>) {
+    let report = REPORT.get_or_init(|| Report { folders, program: program() });
     let before = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         before(info);
@@ -108,23 +120,23 @@ impl Report {
     fn add(&self, what: &str, said: &str, more: &str) {
         let said: String = said.chars().take(SAID).collect();
         let (now, more) = (time::date_time(time::now()), more.trim_end());
-        // If this fails too, there is nobody left to tell.
-        let _ = self.write(&format!("{now}\n{}\n{what}: {said}\n{more}\n\n\n", self.program));
+        let entry = format!("{now}\n{}\n{what}: {said}\n{more}\n\n\n", self.program);
+        // If it can't be written anywhere, there is nobody left to tell.
+        self.folders.iter().any(|folder| write(folder, &entry).is_ok());
     }
+}
 
-    fn write(&self, entry: &str) -> std::io::Result<()> {
-        if let Some(folder) = self.file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let anew = fs::metadata(&self.file).is_ok_and(|file| file.len() > LONGEST);
-        let mut open = OpenOptions::new();
-        if anew {
-            open.write(true).truncate(true)
-        } else {
-            open.append(true)
-        };
-        open.create(true).open(&self.file)?.write_all(entry.as_bytes())
-    }
+fn write(folder: &Path, entry: &str) -> std::io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let file = folder.join(FILE);
+    let anew = fs::metadata(&file).is_ok_and(|file| file.len() > LONGEST);
+    let mut open = OpenOptions::new();
+    if anew {
+        open.write(true).truncate(true)
+    } else {
+        open.append(true)
+    };
+    open.create(true).open(file)?.write_all(entry.as_bytes())
 }
 
 /// What Windows ends a program for: it reads where nothing is, or calls itself without end.
@@ -170,7 +182,7 @@ mod tests {
                 use windows::Win32::System::Diagnostics::Debug::{SEM_NOGPFAULTERRORBOX, SetErrorMode};
                 SetErrorMode(SEM_NOGPFAULTERRORBOX);
             }
-            watch(Path::new(&data));
+            watch_in(vec![data.into()]);
             match how.as_str() {
                 "error" => panic!("{}", "ắ".repeat(1000)),
                 "nowhere" => unsafe { std::ptr::null_mut::<u8>().wrapping_add(16).write_volatile(1) },
@@ -198,14 +210,33 @@ mod tests {
     }
 
     #[test]
+    fn the_file_is_beside_the_program_where_that_can_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let (beside, data) = (dir.path().join("program"), dir.path().join("data"));
+        if cfg!(windows) {
+            let program = std::env::current_exe().unwrap();
+            assert_eq!(folders(&data), [program.parent().unwrap(), &data]);
+        }
+        let report = Report { folders: vec![beside.clone(), data.clone()], program: "HuangNotes".into() };
+        report.add("Error", "one", "");
+        assert!(beside.join(FILE).is_file() && !data.exists());
+        // As if only administrators could change that folder.
+        fs::remove_file(beside.join(FILE)).unwrap();
+        fs::create_dir(beside.join(FILE)).unwrap();
+        report.add("Error", "two", "");
+        assert!(fs::read_to_string(data.join(FILE)).unwrap().contains("Error: two\n"));
+    }
+
+    #[test]
     fn the_file_begins_anew_when_it_is_long() {
         let dir = tempfile::tempdir().unwrap();
-        let report = Report { file: dir.path().join(FILE), program: "HuangNotes".into() };
-        let kept = || fs::read_to_string(&report.file).unwrap();
+        let report = Report { folders: vec![dir.path().into()], program: "HuangNotes".into() };
+        let file = dir.path().join(FILE);
+        let kept = || fs::read_to_string(&file).unwrap();
         report.add("Error", "one", "");
         report.add("Error", "two", "");
         assert!(kept().contains("Error: one\n") && kept().contains("Error: two\n"));
-        fs::write(&report.file, "x".repeat(LONGEST as usize + 1)).unwrap();
+        fs::write(&file, "x".repeat(LONGEST as usize + 1)).unwrap();
         report.add("Error", "three", "");
         assert!(kept().contains("Error: three\n") && !kept().contains("xx"));
     }
