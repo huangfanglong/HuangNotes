@@ -141,6 +141,9 @@ They are in `%LOCALAPPDATA%\com.huangfanglong.huangnotes\library`: the notes in
 `library.db`, pictures, videos and fonts in `files`, and daily copies of the notes in
 `backups`. To keep them somewhere else, set `HUANGNOTES_DATA` to another folder.
 
+If the app ever closes by itself, `crashes.txt` next to that folder says what happened.
+It stays on your computer.
+
 Everything you sync is encrypted. On your own computer only protected notes are, so
 anyone who can open that folder can read the others.
 

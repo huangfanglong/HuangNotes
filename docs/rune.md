@@ -159,6 +159,9 @@ Different:
   pixels on a side.
 - The place of the window (`window.json`) and texts that couldn't be stored (`drafts`) are in the
   data folder. The version with Tauri has both elsewhere, and there they stay.
+- What ends the app, or breaks off in the background, is written into `crashes.txt` in the data
+  folder (`native/src/crash.rs`): the error, and the functions that led to it. Where the `.pdb`
+  file of the build isn't beside the program, they have no names there, only their places in it.
 
 Not tried in the real program: the dialogs of Windows for files, the clipboard together with
 other programs (which includes code from VS Code), a real printer and saving a PDF, reading

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod clipper;
+mod crash;
 mod desktop;
 #[cfg(windows)]
 mod drag;
@@ -108,13 +109,14 @@ fn on_quit(w: &mut Window, tx: &mut rune::Tx) -> QuitResponse {
 fn run() -> anyhow::Result<()> {
     rune::set_app_id(APP_ID);
     huangnotes_base::time::follow(habits::read());
+    let data = data_folder()?;
+    crash::watch(&data);
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
     // Two apps on one library would not see each other's changes.
     if !rune::is_headless() && !rune::single_instance(APP_ID) {
         return Ok(());
     }
-    let data = data_folder()?;
     let runtime = RUNTIME.get_or_init(|| Runtime::new().expect("a Tokio runtime"));
     let app = open_library(runtime, &data)?;
     let (send, events) = unbounded();
@@ -166,6 +168,7 @@ fn main() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt().with_env_filter(filter).init();
     if let Err(e) = run() {
+        crash::no_start(&format_args!("{e:#}"));
         tracing::error!("HuangNotes couldn't start: {e}");
         std::process::exit(1);
     }
