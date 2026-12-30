@@ -24,7 +24,7 @@ function library(text = 'Old.') {
     state.saves.push({ content: args.content, base: args.base });
     state.content = state.merge ?? args.content;
     state.hash = `h${state.saves.length}`;
-    return { hash: state.hash, words: 2, chars: 8, editedAt: 1, merged: state.merge, conflict: false } satisfies Saved;
+    return { hash: state.hash, words: 2, chars: 8, editedAt: 1, merged: state.merge, sent: state.merge && `sent${state.saves.length}`, conflict: false } satisfies Saved;
   });
   return state;
 }
@@ -110,6 +110,50 @@ describe('NoteSession', () => {
     await session.flush();
     expect(session.content).toEqual(doc('Both.'));
     expect(session.version).toBe(before + 1);
+  });
+
+  it('saves what was written during a merge on top of what was sent', async () => {
+    const { state, session } = await opened();
+    state.merge = doc('Both.');
+    session.edit(() => doc('Mine.'));
+    const saving = session.flush();
+    session.edit(() => doc('Mine, and more.'));
+    await saving;
+    await session.flush();
+    expect(state.saves.map((save) => save.base)).toEqual(['h0', 'sent1']);
+  });
+
+  it('does not go back to an older draft when the connection is there again', async () => {
+    const { state, session } = await opened();
+    state.fail = true;
+    session.edit(() => doc('First.'));
+    await session.flush();
+    session.edit(() => doc('First. And much more.'));
+    state.fail = false;
+    await session.follow(changes({ everything: true, synced: true }));
+    expect(session.content).toEqual(doc('First. And much more.'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state.content).toEqual(doc('First. And much more.'));
+    expect(localStorage.getItem('huangnotes draft n')).toBeNull();
+  });
+
+  it('gives what is written on one page to the others', async () => {
+    const { session } = await opened();
+    const [left, right] = [{}, {}];
+    session.join(left);
+    session.edit(() => doc('Left.'), left);
+    const alone = session.version;
+    // One that is opened now begins with that, although it isn't saved.
+    session.join(right);
+    expect([session.content, session.version]).toEqual([doc('Left.'), alone]);
+    const mine = doc('Left. Right.');
+    session.edit(() => mine, right);
+    expect([session.content, session.version, session.writer]).toEqual([mine, alone + 1, right]);
+    // Not the same object, which its editor may go on changing.
+    expect(session.content).not.toBe(mine);
+    session.part(right);
+    session.edit(() => doc('Alone again.'), left);
+    expect(session.version).toBe(alone + 1);
   });
 
   it('ignores the echo of its own save and takes in the edits of others', async () => {

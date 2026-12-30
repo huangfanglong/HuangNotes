@@ -301,8 +301,9 @@ fn head(w: &Window, tab: &Tab, at: usize, width: f32) -> El {
         step("forward", "arrow-right", "Forward", "Alt+ArrowRight", pane.forward.is_empty(), Pane::step_forward);
 
     let mut tools = row().gap(2.0).items_center();
-    let sets = note.is_some_and(|note| {
-        !note.locked && !note.trashed && matches!(note.kind, Kind::Text | Kind::Book) && note_or_read(&pane.view)
+    let sets = session.is_some_and(|session| {
+        let kinds = matches!(session.kind(), Some(Kind::Text | Kind::Book));
+        !session.locked() && !session.fixed() && kinds && note_or_read(&pane.view)
     });
     if let Some(id) = id.filter(|_| sets) {
         let label = "Typeface, size and page width";

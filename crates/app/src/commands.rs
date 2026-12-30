@@ -306,6 +306,8 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             return json(status);
         }
         "protect.note" => lib.protect(&a.text("id")?, a.get("on")?, a.flag("inside")?)?,
+        "protect.seal" => return json(lib.seal_draft(&a.text("id")?, &a.text("text")?)?),
+        "protect.open" => return json(lib.open_draft(&a.text("id")?, &a.text("sealed")?)?),
 
         _ => return Err(unknown(command)),
     }

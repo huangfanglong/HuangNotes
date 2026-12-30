@@ -139,13 +139,14 @@
     {/if}
   {/if}
 
+  <!-- The session comes a moment after the address. A page made for the address would begin with the note before. -->
   {#if view.name === 'note' && session}
-    {#key view.id}
+    {#key session}
       <NoteView {session} {pane} {active} />
     {/key}
     {#if !workspace.focus && note && !note.locked}<StatusLine {session} {pane} {book} />{/if}
   {:else if view.name === 'read' && session}
-    {#key view.id}<ReadView {session} />{/key}
+    {#key session}<ReadView {session} />{/key}
   {:else if view.name === 'graph'}
     {#await import('../lib/graph/GraphView.svelte') then { default: GraphView }}<GraphView id={view.id} />{/await}
   {:else if view.name === 'find'}

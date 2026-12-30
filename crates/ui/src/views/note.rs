@@ -70,15 +70,22 @@ impl NotePage {
     fn edit(&mut self, w: &mut Window, tx: &mut Tx) {
         let Some(session) = w.get(self.session) else { return };
         let Some(note) = session.note.clone() else { return };
-        if note.locked || session.missing {
+        // What isn't saved of a note that is gone stays to be read.
+        if note.locked || session.underway() || session.missing && !session.dirty() {
             if let Some(editor) = self.editor.take() {
+                // What isn't saved yet waits until the note is unlocked again.
+                editor.finish(w);
+                session::collect(w, self.session, editor);
                 editor.close(w);
             }
             return;
         }
         let (version, content, title) = (session.version, session.content.clone(), session.title.clone());
+        let fixed = session.fixed();
         if self.editor.is_none() && version > 0 {
-            self.editor = Editor::open(w, note.kind, &note.id, &note.title, &content, note.trashed);
+            // Another page may show more than what is saved.
+            let content = session::latest(w, self.session).unwrap_or_default();
+            self.editor = Editor::open(w, note.kind, &note.id, &note.title, &content, fixed);
             self.seen = version;
             self.edits = self.editor.map_or(0, |editor| editor.edits(w));
             self.setting = None;
@@ -94,7 +101,7 @@ impl NotePage {
             self.edits = edits;
             session::edited(w, self.session, editor, tx.clock());
         }
-        editor.set_readonly(w, note.trashed);
+        editor.set_readonly(w, fixed);
         if let Some(spelling) = w.get(self.session).map(|session| session.spelling(w)) {
             editor.set_spelling(w, spelling);
         }
@@ -115,7 +122,7 @@ impl NotePage {
             in_book: session.chapter(),
             scene_break: session.meta.text("sceneBreak").unwrap_or(SCENE_BREAK).into(),
             language: session.language().map(str::to_owned),
-            readonly: session.trashed(),
+            readonly: session.fixed(),
             typewriter: settings(w).typewriter || workspace(w).focus,
             dim: settings(w).dim,
             print: editors::print(settings(w)),
@@ -202,7 +209,7 @@ fn sign(w: &Window, id: Id<Session>, pane: u64, size: f32) -> El {
         .center()
         .radius(R2)
         .child(glyph(&icon, size, t.ink_3));
-    if session.trashed() {
+    if session.fixed() {
         return button;
     }
     button.focusable(true).press_on_return().hover_fill(t.panel).on_press(move |w: &mut Window| {
@@ -225,7 +232,7 @@ pub fn title(w: &Window, id: Id<NotePage>, pane: u64, style: TextStyle) -> El {
         .caret(t.accent, t.selection())
         .no_focus_ring()
         .w_full()
-        .read_only(session.trashed())
+        .read_only(session.fixed())
         .on_edit_opt(move |w: &mut Window| Some(&mut w.get_mut(id)?.title))
         .on_input_change(move |w: &mut Window, _: &mut Tx| {
             let Some(page) = w.get_mut(id) else { return };
@@ -276,9 +283,18 @@ fn notice(ground: Color) -> El {
     row().w_full().gap(12.0).items_center().justify_between().radius(R2).fill(ground)
 }
 
-fn notices(w: &Window, session: &Session) -> Vec<El> {
+fn notices(w: &Window, owner: Id<Session>, session: &Session) -> Vec<El> {
     let t = &w.theme;
     let mut all = Vec::new();
+    if session.missing {
+        let keep = button(t, Plain, "Keep it as a new note").key("keep-anew");
+        let keep = keep.on_press(move |_: &mut Window, _: &mut Tx| attempt(session::keep_anew(owner)));
+        let words = "This note was deleted for good. What you see here isn't saved any more.";
+        let words = text(words).role("alert").font(ui(T3, NORMAL)).color(t.bad).wrap();
+        let line = notice(t.bad_tint).pl(14.0).pr(6.0).py(6.0).child(words.shrink()).child(keep);
+        all.push(el().key("gone").w_full().px(16.0).py(6.0).child(line));
+        return all;
+    }
     if session.trashed() {
         let goes = session.note.as_ref().and_then(|note| note.goes_at).and_then(|at| left(at, now()));
         let staying = goes.map_or(String::new(), |left| format!(", {left}"));
@@ -338,7 +354,7 @@ fn text_page(w: &Window, id: Id<NotePage>, page: &NotePage, pane: u64, width: f3
     let inside = holds.then(|| {
         el().key("inside").w_full().px(gutter).pb(80.0).child(inside::view(w, &session.id, width - 2.0 * gutter))
     });
-    let edges = (!session.trashed()).then(|| edges::view(w, page.edges, &look, width)).flatten();
+    let edges = (!session.fixed()).then(|| edges::view(w, page.edges, &look, width)).flatten();
     // The icon is above the line at the edge, which runs through its place.
     let content = col().w_full().children(edges).child(head.paint_order(2)).children(text).children(inside);
     let scroller = scroller(&w.theme, scroller_key(pane), content);
@@ -372,16 +388,24 @@ fn tool_page(w: &Window, id: Id<NotePage>, page: &NotePage, pane: u64, width: f3
 
 pub fn view(w: &Window, id: Id<NotePage>, pane: &Pane, width: f32, cx: &mut Cx<Window>) -> El {
     let Some((page, session)) = w.get(id).and_then(|page| Some((page, w.get(page.session)?))) else { return el() };
-    if session.missing {
+    if session.missing && !session.dirty() {
         let words = "It was deleted for good, here or on another device.";
         return message(w, "This note is no longer in the library", words, None);
     }
     let Some(kind) = session.kind() else { return el().grow(1.0) };
     if session.locked() {
-        let words = "Its text is encrypted. Unlock your protected notes to read it.";
+        let words = match session.dirty() {
+            true => "What you wrote last isn't saved yet. Unlock your protected notes, so that it can be.",
+            false => "Its text is encrypted. Unlock your protected notes to read it.",
+        };
         let unlock = icon_text_button(&w.theme, Solid, Some("lock-simple-open"), "Unlock").key("unlock-here");
         let unlock = unlock.on_press(|w: &mut Window| dialogs::unlock(w, |_, _| {}));
         return message(w, "This note is protected", words, Some(unlock));
+    }
+    // A book shows the notes inside it. It holds nothing itself.
+    if session.underway() && kind != Kind::Book {
+        let words = "What it holds is still on its way from your other device. It shows here after the next sync.";
+        return message(w, "This note hasn't fully arrived yet", words, None);
     }
     let content = match (page.version, kind, page.book) {
         (Some(version), ..) => version::view(w, version, pane.number, width, cx),
@@ -390,6 +414,6 @@ pub fn view(w: &Window, id: Id<NotePage>, pane: &Pane, width: f32, cx: &mut Cx<W
         (_, Kind::Text, _) => text_page(w, id, page, pane.number, width, cx),
         _ => tool_page(w, id, page, pane.number, width, cx),
     };
-    let page = content.key("note").w_full().grow(1.0).min_h(0.0);
-    col().key("note-page").w_full().grow(1.0).min_h(0.0).children(notices(w, session)).child(page)
+    let content = content.key("note").w_full().grow(1.0).min_h(0.0);
+    col().key("note-page").w_full().grow(1.0).min_h(0.0).children(notices(w, page.session, session)).child(content)
 }

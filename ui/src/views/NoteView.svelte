@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Component } from 'svelte';
+  import { onDestroy, untrack, type Component } from 'svelte';
   import { call, reason } from '../lib/api';
   import TextEditor from '../lib/editor/TextEditor.svelte';
   import { listIcon } from '../lib/icons';
@@ -19,7 +19,9 @@
   import PageEdges from './PageEdges.svelte';
   import VersionView from './VersionView.svelte';
 
-  let { session, pane, active }: { session: NoteSession; pane: Pane; active: boolean } = $props();
+  let { session: given, pane, active }: { session: NoteSession; pane: Pane; active: boolean } = $props();
+  /** The page keeps its note until it goes. What is written on it must never get into another one. */
+  const session = untrack(() => given);
 
   interface ToolProps {
     content: DocNode;
@@ -39,7 +41,18 @@
   const note = $derived(session.note);
   const kind = $derived(note?.kind);
   const staying = $derived(note?.goesAt ? left(note.goesAt) : null);
-  const onedit = (read: () => DocNode) => session.edit(read);
+
+  /** Tells this page from another one with the same note. */
+  const page = {};
+  session.join(page);
+  onDestroy(() => session.part(page));
+  const onedit = (read: () => DocNode) => session.edit(read, page);
+  /** The version for the editor, which has what was written in it already. */
+  let version = $state(session.version);
+  $effect.pre(() => {
+    const next = session.version;
+    if (session.writer !== page) version = next;
+  });
 
   function focusTitle(field: HTMLTextAreaElement) {
     if (workspace.nameNext !== session.id) return;
@@ -110,8 +123,20 @@
 {:else if note.locked}
   <div class="message">
     <h2>This note is protected</h2>
-    <p>Its text is encrypted. Unlock your protected notes to read it.</p>
+    <p>
+      {#if session.dirty}
+        What you wrote last isn't saved yet. Unlock your protected notes, so that it can be.
+      {:else}
+        Its text is encrypted. Unlock your protected notes to read it.
+      {/if}
+    </p>
     <Button kind="solid" icon="lock-simple-open" onclick={() => ask.unlock()}>Unlock</Button>
+  </div>
+{:else if !note.content && kind !== 'book'}
+  <!-- An empty page would look as if its text was lost, and what somebody wrote there would take its place. -->
+  <div class="message">
+    <h2>This note hasn't fully arrived yet</h2>
+    <p>What it holds is still on its way from your other device. It shows here after the next sync.</p>
   </div>
 {:else}
   {#if note.trashed}
@@ -138,7 +163,7 @@
       <TextEditor
         id={session.id}
         content={session.content}
-        version={session.version}
+        {version}
         readonly={note.trashed}
         look={session.look}
         inBook={session.chapter}
@@ -160,7 +185,7 @@
           {const load = $derived(kind && TOOLS[kind])}
           {#if load}
             {#await load() then { default: Tool }}
-              <Tool content={session.content} version={session.version} readonly={note.trashed} spelling={session.look.spelling} {onedit} />
+              <Tool content={session.content} {version} readonly={note.trashed} spelling={session.look.spelling} {onedit} />
             {:catch e}
               <p class="unknown">Part of the app couldn't be loaded. Close the window and open it again. {reason(e)}</p>
             {/await}

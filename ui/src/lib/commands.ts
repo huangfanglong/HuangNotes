@@ -63,7 +63,13 @@ async function keepVersion(): Promise<void> {
 /** What is still unsaved has to be encrypted before the key goes. */
 export async function lockNotes(): Promise<void> {
   await sessions.flushAll();
-  await attempt(() => call('protect.lock'));
+  const [first] = sessions.waiting;
+  await attempt(async () => {
+    await call('protect.lock');
+    if (!first) return;
+    const name = first.title ? `“${first.title}”` : 'A note without a title';
+    toasts.show(`${name} isn't saved yet. ${first.failed ?? ''} It will be once you unlock your notes again.`);
+  });
 }
 
 export const actions = {

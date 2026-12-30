@@ -97,7 +97,13 @@ pub fn show_aside(w: &mut Window, tab: AsideTab) {
 pub fn lock_notes(_: &mut Window, _: &mut Tx) {
     attempt(async {
         session::flush_all().await;
-        api::tell("protect.lock", json!({})).await
+        let unsaved = with(|w, _| session::unsaved_protected(w)).await;
+        api::tell("protect.lock", json!({})).await?;
+        if let Some((name, why)) = unsaved.into_iter().next() {
+            let text = format!("{name} isn't saved yet. {why} It will be once you unlock your notes again.");
+            with(move |w, _| w.toast(text)).await;
+        }
+        Ok(())
     });
 }
 

@@ -364,6 +364,15 @@ impl Workspace {
         self.show(View::Note(id.into()), how.place, how.key);
     }
 
+    /// Brings a note to the front, in a new tab if no page shows it.
+    pub fn bring(&mut self, id: &str) {
+        let shows = |pane: &Pane| matches!(&pane.view, View::Note(note) if note == id);
+        match self.tabs.iter().find(|tab| tab.panes.iter().any(shows)).map(|tab| tab.number) {
+            Some(tab) => self.go(tab),
+            None => self.open(id, Open::at(Where::Tab)),
+        }
+    }
+
     pub fn show(&mut self, view: View, place: Where, key: Option<String>) {
         match place {
             Where::Tab | Where::Behind => {

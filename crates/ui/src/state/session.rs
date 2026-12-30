@@ -10,7 +10,7 @@ use huangnotes_base::api::{self, Result};
 use huangnotes_base::look::{Look, OwnLook};
 use huangnotes_base::spelling::Spelling;
 use huangnotes_base::tasks::{Timer, ms, spawn};
-use huangnotes_base::types::{Changes, Crumb, Kind, Meta, Note, Saved};
+use huangnotes_base::types::{Changes, Crumb, Kind, Meta, Note, Protection, Saved};
 use huangnotes_base::{CallError, Id, Window, time, with};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::editors::Editor;
 use crate::state::library::{self, one};
 use crate::state::settings::settings;
-use crate::state::workspace::workspace;
+use crate::state::workspace::{self, Open, workspace};
 
 /// Seconds after the last change until it is saved, and the longest that writing without
 /// a pause waits.
@@ -50,6 +50,7 @@ pub struct Session {
     pub loads: u64,
     /// Why the last save failed. It is tried again.
     pub failed: Option<String>,
+    /// It was deleted for good. What isn't saved stays on its page until somebody decides.
     pub missing: bool,
     /// Text settings that are being tried out and not chosen yet.
     pub trying: Option<OwnLook>,
@@ -58,6 +59,10 @@ pub struct Session {
     /// The version of the content that the library has.
     hash: Option<String>,
     unsaved: Option<Unsaved>,
+    /// It is on its way to the library, which hasn't answered yet.
+    saving: bool,
+    /// What isn't in the library yet lies in a draft, so it outlives the window.
+    kept: bool,
     /// When the first of what is unsaved was written.
     since: f64,
     later: Timer,
@@ -66,7 +71,7 @@ pub struct Session {
     naming: Timer,
     /// Held while it is being saved.
     turn: Rc<Mutex<()>>,
-    /// Drafts are looked for once.
+    /// Drafts are looked for once, as soon as they can be read.
     recovered: bool,
 }
 
@@ -91,6 +96,8 @@ impl Session {
             uses: 0,
             hash: None,
             unsaved: None,
+            saving: false,
+            kept: false,
             since: 0.0,
             later: Timer::default(),
             renamed: false,
@@ -108,12 +115,47 @@ impl Session {
         self.unsaved.is_some()
     }
 
+    /// Something was written that would be gone with the window.
+    fn only_here(&self) -> bool {
+        (self.dirty() || self.saving) && !self.kept
+    }
+
+    /// Why that isn't in the library.
+    fn why(&self) -> &str {
+        match &self.failed {
+            _ if self.missing => "The note was deleted for good.",
+            Some(why) => why,
+            None => "The library doesn't answer.",
+        }
+    }
+
     pub fn locked(&self) -> bool {
         self.note.as_ref().is_some_and(|note| note.locked)
     }
 
     pub fn trashed(&self) -> bool {
         self.note.as_ref().is_some_and(|note| note.trashed)
+    }
+
+    /// It can only be read, because it is in the trash or not even there any more.
+    pub fn fixed(&self) -> bool {
+        self.missing || self.trashed()
+    }
+
+    /// The note is known here, but what it holds hasn't arrived from the other device yet. An
+    /// empty page would look as if that was lost, and what somebody wrote there would take its
+    /// place.
+    pub fn underway(&self) -> bool {
+        self.note.as_ref().is_some_and(|note| !note.locked && note.content.is_none())
+    }
+
+    /// What it is called where a sentence about it begins. The title of a locked note is a secret.
+    fn name(&self) -> String {
+        match &self.title[..] {
+            _ if self.locked() => "A protected note".into(),
+            "" => "A note without a title".into(),
+            title => format!("“{title}”"),
+        }
     }
 
     /// The way to it from the top, by its first place.
@@ -162,7 +204,17 @@ impl Session {
         }
     }
 
-    fn take(&mut self, note: Note) {
+    /// Goes on with writing that was put aside.
+    fn recover(&mut self, draft: Draft) {
+        self.hash = draft.base;
+        self.content = Rc::new(draft.content);
+        self.unsaved = Some(Unsaved::Content(self.content.clone()));
+        self.kept = true;
+        self.version += 1;
+    }
+
+    /// Says whether it was unlocked with that.
+    fn take(&mut self, note: Note) -> bool {
         let opened = self.locked() && !note.locked;
         self.missing = false;
         self.loads += 1;
@@ -177,6 +229,7 @@ impl Session {
             self.version += 1;
         }
         self.note = Some(Rc::new(note));
+        opened
     }
 }
 
@@ -227,60 +280,153 @@ fn all(w: &Window) -> Vec<Id<Session>> {
     w.the::<Sessions>().0.values().copied().collect()
 }
 
+/// What this note says now, also if that isn't saved yet.
+pub fn latest(w: &Window, id: Id<Session>) -> Option<Rc<Value>> {
+    let session = w.get(id)?;
+    let written = match &session.unsaved {
+        Some(Unsaved::In(editor)) => editor.read(w).map(Rc::new),
+        Some(Unsaved::Content(content)) => Some(content.clone()),
+        None => None,
+    };
+    Some(written.unwrap_or_else(|| session.content.clone()))
+}
+
+/// A note with writing that would be gone with the window.
+pub struct Lost {
+    pub id: String,
+    pub name: String,
+    /// Why it isn't in the library.
+    pub why: String,
+}
+
+pub fn only_here(w: &Window) -> Vec<Lost> {
+    let sessions = all(w).into_iter().filter_map(|id| w.get(id)).filter(|session| session.only_here());
+    sessions.map(|s| Lost { id: s.id.clone(), name: s.name(), why: s.why().to_owned() }).collect()
+}
+
+/// Protected notes with writing that isn't in the library, and why.
+pub fn unsaved_protected(w: &Window) -> Vec<(String, String)> {
+    let sessions = all(w).into_iter().filter_map(|id| w.get(id));
+    let waits = |session: &&Session| {
+        session.note.as_ref().is_some_and(|note| note.protected) && (session.dirty() || session.saving)
+    };
+    sessions.filter(waits).map(|session| (session.name(), session.why().to_owned())).collect()
+}
+
 #[derive(Deserialize)]
 struct Draft {
     base: Option<String>,
     content: Value,
 }
 
+/// Looks for writing that couldn't be saved before the window closed.
+async fn draft(note: &str) -> Option<Draft> {
+    let draft = api::call::<Value>("draft.get", json!({ "id": note })).await.ok()?;
+    let Some(sealed) = draft.get("sealed") else { return serde_json::from_value(draft).ok() };
+    let plain = api::call::<String>("protect.open", json!({ "id": note, "sealed": sealed })).await.ok()?;
+    serde_json::from_str(&plain).ok()
+}
+
+/// Puts something aside that couldn't be saved, in case that the window closes. Says whether
+/// that worked.
+async fn put_aside(note: &str, base: Option<String>, content: &Value, protected: bool) -> bool {
+    let mut draft = json!({ "base": base, "content": content });
+    if protected {
+        // It lies beside the library, where nothing of a protected note may be readable.
+        let args = json!({ "id": note, "text": draft.to_string() });
+        let Ok(sealed) = api::call::<String>("protect.seal", args).await else { return false };
+        draft = json!({ "sealed": sealed });
+    }
+    api::tell("draft.set", json!({ "id": note, "draft": draft })).await.is_ok()
+}
+
 pub async fn load(session: Id<Session>) -> Result<()> {
-    let Some((id, first)) = with(move |w, _| {
-        let session = w.get_mut(session)?;
-        Some((session.id.clone(), !std::mem::replace(&mut session.recovered, true)))
+    let Some((id, recovered)) = with(move |w, _| w.get(session).map(|s| (s.id.clone(), s.recovered))).await else {
+        return Ok(());
+    };
+    let note = match api::call::<Note>("note.get", json!({ "id": id })).await {
+        Ok(note) => note,
+        Err(error) if error.code == "missing" => {
+            gone(session).await;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    // Before the page shows anything. Whoever wrote into the older text would lose that to the
+    // draft a moment later.
+    let looked = !recovered && !note.locked;
+    let draft = if looked { draft(&id).await } else { None };
+    let waits = with(move |w, _| {
+        let Some(session) = w.get_mut(session) else { return false };
+        let opened = session.take(note);
+        let first = looked && !std::mem::replace(&mut session.recovered, true);
+        match draft.filter(|_| first) {
+            Some(draft) => {
+                session.recover(draft);
+                true
+            }
+            // Now it can be encrypted, if anything had to wait for that.
+            None => opened,
+        }
+    })
+    .await;
+    if waits {
+        flush(session).await;
+    }
+    Ok(())
+}
+
+/// Notices that the note was deleted for good. No draft could bring back what isn't saved.
+async fn gone(id: Id<Session>) {
+    let Some((note, protected)) = with(move |w, _| {
+        let session = w.get_mut(id)?;
+        (session.missing, session.kept, session.failed) = (true, false, None);
+        Some((session.id.clone(), session.note.as_ref().is_some_and(|note| note.protected)))
+    })
+    .await
+    else {
+        return;
+    };
+    let _ = api::tell("draft.remove", json!({ "id": note })).await;
+    if protected {
+        // The library doesn't tell any more whether this may be read, only whether others may.
+        let locked = api::call::<Protection>("protect.status", json!({})).await != Ok(Protection::Unlocked);
+        with(move |w, _| {
+            let Some(session) = w.get_mut(id) else { return };
+            let Some(note) = session.note.as_mut() else { return };
+            Rc::make_mut(note).locked = locked;
+            if locked {
+                session.title.clear();
+            }
+        })
+        .await;
+    }
+}
+
+/// Puts what was written into a note that is gone into a new one, and shows that.
+pub async fn keep_anew(id: Id<Session>) -> Result<()> {
+    let Some(new) = with(move |w, _| {
+        let (content, session) = (latest(w, id)?, w.get(id)?);
+        let note = session.note.as_ref()?;
+        let (kind, title, meta) = (note.kind, &session.title, &session.meta);
+        Some(json!({ "note": {
+            "parent": "root", "place": "last", "kind": kind, "title": title, "meta": meta,
+            "protected": note.protected, "content": *content,
+        } }))
     })
     .await
     else {
         return Ok(());
     };
-    match api::call::<Note>("note.get", json!({ "id": id })).await {
-        Ok(note) => {
-            with(move |w, _| {
-                if let Some(session) = w.get_mut(session) {
-                    session.take(note);
-                }
-            })
-            .await;
-        }
-        Err(error) if error.code == "missing" => {
-            with(move |w, _| {
-                if let Some(session) = w.get_mut(session) {
-                    session.missing = true;
-                }
-            })
-            .await;
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    }
-    if first && let Ok(Some(draft)) = api::call::<Option<Draft>>("draft.get", json!({ "id": id })).await {
-        recover(session, draft).await;
-    }
-    Ok(())
-}
-
-/// Takes up writing that couldn't be saved before the window closed.
-async fn recover(session: Id<Session>, draft: Draft) {
+    let new = api::call::<String>("note.create", new).await?;
     with(move |w, _| {
-        if let Some(session) = w.get_mut(session) {
-            let content = Rc::new(draft.content);
-            session.hash = draft.base;
-            session.content = content.clone();
-            session.unsaved = Some(Unsaved::Content(content));
-            session.version += 1;
+        if let Some(session) = w.get_mut(id) {
+            session.unsaved = None;
         }
+        workspace::open(w, &new, Open::default());
     })
     .await;
-    flush(session).await;
+    Ok(())
 }
 
 /// An editor changed. It is read when it is time to save.
@@ -298,6 +444,7 @@ pub fn edited(w: &mut Window, id: Id<Session>, editor: Editor, now: f64) {
         session.since = now;
     }
     session.unsaved = Some(Unsaved::In(editor));
+    session.kept = false;
     let wait = (session.since + LONGEST - now).clamp(0.0, QUIET);
     session.later.set(std::time::Duration::from_secs_f64(wait), flush(id));
 }
@@ -345,43 +492,57 @@ struct Writing {
     base: Option<String>,
     from: Unsaved,
     protected: bool,
+    kept: bool,
 }
 
 async fn save(id: Id<Session>) {
     let writing = with(move |w, _| {
-        let from = w.get_mut(id)?.unsaved.take()?;
-        let content = match &from {
-            Unsaved::In(editor) => editor.read(w).map(Rc::new)?,
-            Unsaved::Content(content) => content.clone(),
-        };
+        // Without the key it can't be encrypted. It waits until the note is unlocked. That of a
+        // note that is gone waits for somebody to decide.
+        if w.get(id).is_none_or(|session| session.locked() || session.missing) {
+            return None;
+        }
+        let content = latest(w, id)?;
         let session = w.get_mut(id)?;
+        let from = session.unsaved.take()?;
         session.content = content.clone();
+        session.saving = true;
         Some(Writing {
             note: session.id.clone(),
             content,
             base: session.hash.clone(),
             from,
             protected: session.note.as_ref().is_some_and(|note| note.protected),
+            kept: session.kept,
         })
     })
     .await;
-    let Some(Writing { note, content, base, from, protected }) = writing else { return };
+    let Some(Writing { note, content, base, from, protected, kept }) = writing else { return };
     let args = json!({ "id": note, "content": *content, "base": base, "day": time::today() });
     match api::call::<Saved>("note.save", args).await {
         Ok(saved) => {
             let _ = api::tell("draft.remove", json!({ "id": note })).await;
             with(move |w, _| saved_now(w, id, saved)).await;
         }
-        Err(error) => {
-            // A draft is plain text beside the library, which a protected note must never
-            // become. It stays in this window only.
-            if !protected {
-                let draft = json!({ "id": note, "draft": { "base": base, "content": *content } });
-                let _ = api::tell("draft.set", draft).await;
-            }
+        Err(error) if error.code == "missing" => {
             with(move |w, _| {
                 if let Some(session) = w.get_mut(id) {
+                    session.saving = false;
+                    session.unsaved.get_or_insert(from);
+                }
+            })
+            .await;
+            gone(id).await;
+        }
+        Err(error) => {
+            // Somebody may have protected it just now, or locked it.
+            let protected = protected || error.code == "locked";
+            let kept = kept || put_aside(&note, base, &content, protected).await;
+            with(move |w, _| {
+                if let Some(session) = w.get_mut(id) {
+                    session.saving = false;
                     // More may have been written meanwhile. That is unsaved in any case.
+                    session.kept = kept && !session.dirty();
                     session.unsaved.get_or_insert(from);
                     session.failed = Some(error.message);
                     session.later.set(RETRY, async move {
@@ -399,13 +560,14 @@ fn saved_now(w: &mut Window, id: Id<Session>, saved: Saved) {
     let Some(session) = w.get_mut(id) else { return };
     session.hash = Some(saved.hash);
     session.failed = None;
+    (session.saving, session.kept) = (false, false);
     if !session.dirty() {
         (session.words, session.chars) = (saved.words, saved.chars);
     }
     if let Some(merged) = saved.merged {
         if session.dirty() {
-            // More was typed meanwhile. The next save merges that on top.
-            session.hash = None;
+            // More was written meanwhile, on top of what was sent. The next save merges that.
+            session.hash = saved.sent;
         } else {
             session.content = Rc::new(merged);
             session.version += 1;

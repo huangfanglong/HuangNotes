@@ -152,6 +152,10 @@ pub struct Saved {
     pub chars: u32,
     pub edited_at: i64,
     pub merged: Option<Value>,
+    /// Names what was sent, if it was merged with another text. Who has gone on writing
+    /// meanwhile saves on top of that.
+    #[serde(default)]
+    pub sent: Option<String>,
     pub conflict: bool,
 }
 

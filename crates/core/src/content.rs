@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::fonts;
 use crate::history::Reason;
-use crate::ids::{Versions, now_ms};
+use crate::ids::{Versions, now_ms, random_name};
 use crate::library::{Entity, Library, Write, exists};
 
 /// The answer to a save.
@@ -24,6 +24,9 @@ pub struct Saved {
     pub edited_at: i64,
     /// Set when the note had changed meanwhile: the text to show instead.
     pub merged: Option<Value>,
+    /// Names what was sent in that case. An editor in which somebody has gone on writing holds
+    /// more than that, but nothing of the other changes, so it saves on top of this.
+    pub sent: Option<String>,
     /// Both sides changed the same words. The other version is in the history.
     pub conflict: bool,
 }
@@ -109,10 +112,10 @@ impl Write<'_> {
         let (kind, words): (String, u32) =
             self.tx.query_row("SELECT kind, words FROM notes WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let mut next = mine;
-        let (mut merged, mut conflict) = (false, false);
+        let (mut sent, mut conflict) = (None, false);
         if let Some((now, hash)) = self.lib.load(&self.tx, id)? {
             if canonical(&now) == canonical(&next) {
-                return self.saved(id, None, false);
+                return self.saved(id, None, None, false);
             }
             if base != Some(hash.as_str()) {
                 // Another device's edit arrived while this one was typing.
@@ -121,8 +124,9 @@ impl Write<'_> {
                     Some(start) if kind == "text" => {
                         let result = merge::merge(&start, &now, &next);
                         conflict = result.conflicts > 0;
-                        next = result.doc;
-                        merged = true;
+                        let mine = Arc::new(std::mem::replace(&mut next, result.doc));
+                        let name = sent.insert(random_name(16));
+                        self.lib.0.recent.lock().remember(id, name, mine);
                     }
                     _ => conflict = true,
                 }
@@ -139,10 +143,11 @@ impl Write<'_> {
         if let Some(day) = day {
             self.count_writing(id, day, words, count)?;
         }
-        self.saved(id, merged.then_some(next), conflict)
+        let merged = sent.is_some().then_some(next);
+        self.saved(id, merged, sent, conflict)
     }
 
-    fn saved(&self, id: &str, merged: Option<Value>, conflict: bool) -> Result<Saved> {
+    fn saved(&self, id: &str, merged: Option<Value>, sent: Option<String>, conflict: bool) -> Result<Saved> {
         Ok(self.tx.query_row(
             "SELECT c.hash, n.words, n.chars, n.edited_at FROM notes n JOIN contents c ON c.note_id = n.id WHERE n.id = ?",
             [id],
@@ -153,6 +158,7 @@ impl Write<'_> {
                     chars: r.get(2)?,
                     edited_at: r.get(3)?,
                     merged,
+                    sent,
                     conflict,
                 })
             },
@@ -381,6 +387,25 @@ mod tests {
         assert!(!saved.conflict);
         assert_eq!(text::plain(&saved.merged.unwrap()), "First, changed.\nSecond.\nThird.");
         assert_eq!(lib.text(&id), "First, changed.\nSecond.\nThird.");
+    }
+
+    #[test]
+    fn what_is_written_during_a_merge_goes_on_top_of_it() {
+        let lib = library();
+        let id = lib.add_text(ROOT, "One", &["First.", "Second.", "Third."]);
+        let base = lib.note(&id).unwrap().hash;
+        lib.save(&id, doc(&["First.", "Second, changed.", "Third."]), base.as_deref(), None).unwrap();
+        let mut last = lib.save(&id, doc(&["First. And", "Second.", "Third."]), base.as_deref(), None).unwrap();
+        // The page is never shown what came of it, because somebody writes on all the time.
+        for words in ["First. And more", "First. And more words"] {
+            assert!(last.merged.is_some() && !last.conflict);
+            last = lib.save(&id, doc(&[words, "Second.", "Third."]), last.sent.as_deref(), None).unwrap();
+        }
+        assert_eq!(lib.text(&id), "First. And more words\nSecond, changed.\nThird.");
+        assert_eq!(text::plain(&last.merged.unwrap()), lib.text(&id));
+        assert!(!last.conflict && lib.revisions(&id).unwrap().iter().all(|version| version.reason != "conflict"));
+        // Without a merge there is nothing to name.
+        assert!(lib.save(&id, doc(&["New."]), Some(&last.hash), None).unwrap().sent.is_none());
     }
 
     #[test]

@@ -2,13 +2,15 @@
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use futures::future::{Either, select};
+use futures::channel::oneshot;
+use futures::future::select;
 use huangnotes_base::fonts::{self, T6};
 use huangnotes_base::pictures;
 use huangnotes_base::tasks::{ms, sleep, spawn};
 use huangnotes_base::types::Event;
+use huangnotes_base::ui::ask::Question;
 use huangnotes_base::ui::{Plain, STRIP, button, heading, overlays, words};
-use huangnotes_base::words::number;
+use huangnotes_base::words::{number, plural};
 use huangnotes_base::{Window, api, attempt, with};
 use rune::{Cx, El, KeyEvent, PointerButton, PointerEvent, Tx, col, el, row};
 use serde_json::json;
@@ -18,9 +20,9 @@ use crate::follow::{self, Told, touch};
 use crate::reader::Reader;
 use crate::state::library::{self, Library};
 use crate::state::outline::Outlines;
-use crate::state::session::{self, Sessions};
+use crate::state::session::{self, Lost, Sessions};
 use crate::state::settings::{self, AsideTab, Choices, settings as all};
-use crate::state::workspace::{self, Open, Workspace, open};
+use crate::state::workspace::{self, Open, Workspace, open, workspace_mut};
 use crate::views::aside::Aside;
 use crate::views::dialogs::Dialogs;
 use crate::views::face_field::Faces;
@@ -177,22 +179,46 @@ fn merged(w: &mut Window, conflicts: &[String], recovered: &[String], rescued: &
     }
 }
 
-/// Saves what is unsaved and lets the program end. It ends in any case, even if the
-/// library doesn't answer.
+/// Saves what is unsaved and lets the program end. If something can't be saved, and can't be put
+/// aside either, it asks before that is lost.
 pub fn leave(w: &mut Window, _: &mut Tx) {
     if std::mem::replace(w.the_mut::<Stage>(), Stage::Leaving) == Stage::Leaving {
         return;
     }
-    spawn(async {
-        let save = Box::pin(async {
-            session::flush_all().await;
-            let _ = settings::flush().await;
-        });
-        if let Either::Right(_) = select(save, Box::pin(sleep(ms(5000)))).await {
-            // It took too long. What is lost was never more than a few seconds of writing.
+    // When Windows shuts down, it doesn't wait for an answer.
+    let asks = !rune::session_ending();
+    // On its own, so that nothing breaks off when the wait for it is over. The window may stay.
+    let (done, saved) = oneshot::channel();
+    spawn(async move {
+        session::flush_all().await;
+        let _ = settings::flush().await;
+        let _ = done.send(());
+    });
+    spawn(async move {
+        // The library may not answer at all.
+        select(saved, Box::pin(sleep(ms(5000)))).await;
+        if asks && let Some((note, question)) = with(|w, _| unsaved(w)).await {
+            with(|w, _| w.set(Stage::Ready)).await;
+            if !question.confirm().await {
+                // Its page says what can be done, also if it was closed before.
+                with(move |w, _| workspace_mut(w).bring(&note)).await;
+                return;
+            }
         }
         let _ = api::tell("app.close", json!({})).await;
     });
+}
+
+/// Asks whether writing may be lost that is nowhere but in this window. Comes with the note it
+/// is about, or the first of them.
+fn unsaved(w: &Window) -> Option<(String, Question)> {
+    let lost = session::only_here(w);
+    let several = lost.len() as u64;
+    let Lost { id, name, why } = lost.into_iter().next()?;
+    let title =
+        if several == 1 { format!("{name} isn't saved") } else { format!("{} aren't saved", plural(several, "note")) };
+    let text = format!("{why} What you wrote last is lost if you close the window now.");
+    Some((id, Question::new(title, "Close anyway").text(text).danger().careful()))
 }
 
 fn failed(w: &Window, why: &str) -> El {

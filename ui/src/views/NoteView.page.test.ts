@@ -7,6 +7,8 @@ const core = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../lib/api', async (original) => ({ ...(await original<typeof import('../lib/api')>()), call: core.call }));
 
 import { standIns } from '../lib/sketch/testing';
+import { CallError } from '../lib/api';
+import { lockNotes } from '../lib/commands';
 import { library } from '../lib/state/library.svelte';
 import { sessions, type NoteSession } from '../lib/state/session.svelte';
 import { Pane } from '../lib/state/workspace.svelte';
@@ -51,13 +53,16 @@ const answers: Record<string, (args: Args) => unknown> = {
   'note.save': ({ content }) => {
     note = { ...note, content: structuredClone(content), hash: `${note.hash}+` };
     tell({ content: { [note.id]: note.hash! } });
-    return { hash: note.hash, words: 0, chars: 0, editedAt: 1, merged: null, conflict: false };
+    return { hash: note.hash, words: 0, chars: 0, editedAt: 1, merged: null, sent: null, conflict: false };
   },
 };
+/** Until it is there again, nothing can be saved. */
+let broken = false;
 
 beforeAll(() => {
   core.call.mockImplementation(async (command: string, args: Args) => {
     await pause(delay);
+    if (broken && command === 'note.save') throw new CallError('io', 'The disk is full.');
     return answers[command]?.(args) ?? null;
   });
   sessions.start();
@@ -93,6 +98,7 @@ async function type(words: string): Promise<void> {
 
 beforeEach(() => {
   delay = 0;
+  broken = false;
   document.body.replaceChildren();
 });
 afterEach(async () => {
@@ -150,6 +156,77 @@ describe('what is typed stays', () => {
     await session.flush();
     expect(textOf(note.content!)).toBe('One line. Typed here.\nFrom another device.');
     expect(pane.editor).toBe(editor);
+  });
+});
+
+describe('what is not saved yet', () => {
+  /** A second page with the same note, beside the first. */
+  function beside(): [Editor, () => Promise<void>] {
+    const other = new Pane();
+    const second = mount(NoteView, { target: document.body, props: { session, pane: other, active: false } });
+    flushSync();
+    return [other.editor!, () => unmount(second)];
+  }
+  const write = (editor: Editor, words: string) => editor.view.dispatch(editor.state.tr.insertText(words, editor.state.doc.content.size - 1));
+  const shown = (editor: Editor) => textOf(editor.getJSON() as DocNode);
+
+  it('is there on every page of the note', async () => {
+    const left = await open('Harbour', doc('Old.'));
+    write(left, ' Left.');
+    const [right, close] = beside();
+    expect(shown(right)).toBe('Old. Left.');
+    write(right, ' Right.');
+    await vi.waitUntil(() => shown(left) === 'Old. Left. Right.');
+    write(left, ' Left again.');
+    await vi.waitUntil(() => shown(right) === shown(left));
+    await session.flush();
+    expect(textOf(note.content!)).toBe('Old. Left. Right. Left again.');
+    // What is taken back on one page is gone on the other as well.
+    left.commands.undo();
+    await vi.waitUntil(() => shown(right) === shown(left));
+    expect(shown(left)).toBe('Old. Left. Right.');
+    await close();
+    write(left, ' Alone.');
+    await session.flush();
+    expect(textOf(note.content!)).toBe('Old. Left. Right. Alone.');
+  });
+
+  it('is asked about before the page is closed', async () => {
+    const editor = await open('Harbour', doc('Old.'));
+    const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    write(editor, ' Precious.');
+    expect(asks()).toBe(false);
+    await session.flush();
+    broken = true;
+    write(editor, ' And more.');
+    await session.flush();
+    expect([session.failed, asks()]).toEqual(['The disk is full.', true]);
+    // Also while it is being tried once more.
+    expect([session.dirty, asks()]).toEqual([false, true]);
+    broken = false;
+    await session.flush();
+    await vi.waitUntil(() => !session.unsaved);
+    expect(asks()).toBe(false);
+    expect(textOf(note.content!)).toBe('Old. Precious. And more.');
+  });
+
+  it('waits for the note to be unlocked', async () => {
+    const editor = await open('Diary', doc('Old.'), { protected: true });
+    broken = true;
+    write(editor, ' Secret.');
+    await session.flush();
+    await lockNotes();
+    const open_ = note;
+    note = { ...note, locked: true, title: '', content: null };
+    tell({ everything: true });
+    await vi.waitUntil(() => document.body.textContent!.includes("What you wrote last isn't saved yet."));
+    expect(localStorage.length).toBe(0);
+    broken = false;
+    note = open_;
+    tell({ everything: true });
+    await vi.waitUntil(() => document.querySelector('.ProseMirror')?.textContent === 'Old. Secret.');
+    await vi.waitUntil(() => !session.unsaved);
+    expect(textOf(note.content!)).toBe('Old. Secret.');
   });
 });
 

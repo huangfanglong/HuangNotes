@@ -88,6 +88,8 @@ pub struct NewNote {
     pub title: String,
     pub meta: Map<String, Value>,
     pub content: Option<Value>,
+    /// Encrypted from the start, so that nothing of it is ever stored readable.
+    pub protected: bool,
 }
 
 /// What `remove` did.
@@ -455,7 +457,13 @@ impl Write<'_> {
         exists(&self.tx, parent)?;
         let id = new_id();
         let kind = if new.kind.is_empty() { "text" } else { &new.kind };
-        self.insert_note(&id, kind, new.title.trim(), now_ms())?;
+        if new.protected {
+            self.insert_note(&id, kind, "", now_ms())?;
+            self.protect(&id, true)?;
+            self.set_title(&id, &new.title)?;
+        } else {
+            self.insert_note(&id, kind, new.title.trim(), now_ms())?;
+        }
         if !new.meta.is_empty() {
             self.set_meta(&id, &new.meta)?;
         }

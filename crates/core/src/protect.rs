@@ -1,6 +1,8 @@
 //! Protected notes. One password opens them all for a while; the title, text,
 //! history and files of each are encrypted on disk.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use rusqlite::params;
 use serde::Serialize;
 
@@ -106,6 +108,19 @@ impl Library {
         })
     }
 
+    /// Encrypts writing of a protected note that couldn't be saved, so that it can wait outside
+    /// the library.
+    pub fn seal_draft(&self, id: &str, text: &str) -> Result<String> {
+        let key = self.key().ok_or(Error::Locked)?;
+        Ok(BASE64.encode(key.seal(&draft_name(id), text.as_bytes())))
+    }
+
+    pub fn open_draft(&self, id: &str, sealed: &str) -> Result<String> {
+        let key = self.key().ok_or(Error::Locked)?;
+        let plain = BASE64.decode(sealed).ok().and_then(|sealed| key.open(&draft_name(id), &sealed));
+        plain.and_then(|plain| String::from_utf8(plain).ok()).ok_or(Error::Locked)
+    }
+
     /// Protects a note or lifts the protection, with everything inside it if
     /// `inside` is set.
     pub fn protect(&self, id: &str, on: bool, inside: bool) -> Result<()> {
@@ -134,6 +149,10 @@ impl Library {
         }
         Ok(())
     }
+}
+
+fn draft_name(id: &str) -> String {
+    format!("draft {id}")
 }
 
 fn check_strength(password: &str) -> Result<()> {
@@ -323,6 +342,20 @@ mod tests {
         assert_eq!(lib.search("lighthouse", &SearchOptions::default()).unwrap().len(), 1);
         assert!(lib.revision(&lib.revisions(&id).unwrap()[0].id).is_ok());
         assert_eq!(lib.open_file(&file.hash).unwrap().read_all().unwrap(), b"PICTUREBYTES of the lighthouse");
+    }
+
+    #[test]
+    fn a_draft_can_be_read_only_with_the_password_and_for_its_note() {
+        let lib = library();
+        let (id, other) = (lib.add(ROOT, "One"), lib.add(ROOT, "Two"));
+        assert!(matches!(lib.seal_draft(&id, "Precious."), Err(Error::Locked)));
+        lib.set_password("a long password").unwrap();
+        let sealed = lib.seal_draft(&id, "Precious.").unwrap();
+        assert!(!sealed.contains("Precious") && lib.open_draft(&other, &sealed).is_err());
+        lib.lock().unwrap();
+        assert!(matches!(lib.open_draft(&id, &sealed), Err(Error::Locked)));
+        lib.unlock("a long password").unwrap();
+        assert_eq!(lib.open_draft(&id, &sealed).unwrap(), "Precious.");
     }
 
     #[test]

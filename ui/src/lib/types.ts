@@ -100,6 +100,8 @@ export interface Saved {
   chars: number;
   editedAt: number;
   merged: DocNode | null;
+  /** Names what was sent, if it was merged with another text. */
+  sent: string | null;
   conflict: boolean;
 }
 

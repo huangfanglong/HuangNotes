@@ -14,6 +14,8 @@ pub struct Question {
     pub text: Option<String>,
     pub action: String,
     pub danger: bool,
+    /// The return key says no.
+    careful: bool,
     /// Asks for a line of text, starting from this.
     pub value: Option<TextEdit>,
     pub label: Option<String>,
@@ -31,6 +33,11 @@ impl Question {
     }
     pub fn danger(self) -> Self {
         Self { danger: true, ..self }
+    }
+    /// For a question that nobody expects, because it comes when they wanted something else. The
+    /// return key does no harm then.
+    pub fn careful(self) -> Self {
+        Self { careful: true, ..self }
     }
     pub fn label(self, label: impl Into<String>) -> Self {
         Self { label: Some(label.into()), ..self }
@@ -89,8 +96,14 @@ pub(super) fn view(t: &Theme, w: &Window) -> Option<El> {
             None => line,
         });
     }
-    let yes = button(t, if q.danger { Danger } else { Solid }, &q.action).key("question-yes").default_button();
+    let mut yes = button(t, if q.danger { Danger } else { Solid }, &q.action).key("question-yes");
+    let mut no = button(t, Plain, "Cancel").key("question-no");
+    if q.careful {
+        no = no.default_button();
+    } else {
+        yes = yes.default_button();
+    }
     let yes = yes.on_press(|w: &mut Window| answer(w, true));
-    let no = button(t, Plain, "Cancel").key("question-no").on_press(|w: &mut Window| answer(w, false));
+    let no = no.on_press(|w: &mut Window| answer(w, false));
     Some(Dialog::new("question", q.title.clone()).width(420.0).build(t, body, vec![no, yes], |w, _| answer(w, false)))
 }

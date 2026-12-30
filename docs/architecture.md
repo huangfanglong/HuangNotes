@@ -80,6 +80,13 @@ describes every table.
   are indexed one by one, `đ` as `d`.
 - **Protected notes** are encrypted with a random key, which is locked with the
   password (Argon2id, XChaCha20-Poly1305). They stay out of the index.
+- **Saving.** An editor names the version it started from. If the note has changed
+  since, the core merges both. It also remembers what the editor sent (`Saved.sent`),
+  because somebody who has gone on writing meanwhile has not seen the other changes:
+  the next save names that. What can't be saved is put aside as a draft, encrypted
+  for a protected note, and the window asks before anything goes that is nowhere else.
+  A note stays in memory until everything written in it is stored, also when no page
+  shows it any more. Drafts are looked for before a page shows its text.
 - **Text settings.** The settings hold the defaults. A note's own are its property
   `look`, any of `face`, `size`, `leading`, `measure` (characters in a line, or
   `full`), `paragraphs` and `justify`.
