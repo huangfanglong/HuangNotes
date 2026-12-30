@@ -38,6 +38,7 @@ const answers: Record<string, (args: { id: string; parents: string[]; content: D
     tell({ everything: true });
   },
   'tree.open': ({ parents }) => Object.fromEntries(parents.map((id) => [id, []])),
+  'book.outline': () => [],
   'note.save': ({ id, content }) => {
     if (broken) throw new CallError('io', 'The disk is full.');
     if (notes.get(id)!.protected && locked) throw new CallError('locked', 'Protected notes are locked.');
@@ -133,6 +134,21 @@ it('lets nobody write into a note whose text is still underway', async () => {
   tell({ content: { one: whole.hash! }, synced: true });
   await vi.waitUntil(() => tab.pane.editor);
   expect(shown(tab.pane)).toBe('The whole chapter.');
+});
+
+it('says in a book which text is still underway, until it comes', async () => {
+  add('book', '', { kind: 'book', content: {} as DocNode });
+  const part = { id: 'one', title: 'Chapter 1', level: 1, html: '<p><br></p>', footnotes: [], words: 0 };
+  const book = { title: 'The Salt Road', subtitle: null, author: null, language: 'en', cover: null, sceneBreak: '* * *' };
+  answers['book.read'] = () => ({ ...book, parts: [{ ...part, underway: 'Chapter 1' }] });
+  const tab = new Tab({ name: 'read', id: 'book' });
+  pages.push(mount(PaneView, { target: document.body, props: { tab, pane: tab.pane, index: 0, narrow: false } }));
+  const gap = 'The text of “Chapter 1” is still on its way from your other device.';
+  await vi.waitUntil(() => document.body.textContent!.includes(gap));
+  answers['book.read'] = () => ({ ...book, parts: [{ ...part, html: '<p>The river was low.</p>' }] });
+  tell({ content: { one: 'new' }, synced: true });
+  await vi.waitUntil(() => document.body.textContent!.includes('The river was low.'));
+  expect(document.body.textContent).not.toContain(gap);
 });
 
 it('shows and saves the note it goes to, also if that is open elsewhere', async () => {

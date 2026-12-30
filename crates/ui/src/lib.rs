@@ -19,6 +19,7 @@ pub mod rowmenu;
 mod start;
 pub mod state;
 pub mod sync;
+mod underway;
 pub mod views;
 
 pub use start::{Events, Stage, Start, Themed, leave, root, stage, start};

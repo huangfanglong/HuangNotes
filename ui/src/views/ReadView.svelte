@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { call, mediaUrl, reason } from '../lib/api';
   import { lookStyle, RANGES, readLook } from '../lib/look';
+  import { library } from '../lib/state/library.svelte';
   import type { NoteSession } from '../lib/state/session.svelte';
   import { settings } from '../lib/state/settings.svelte';
+  import { attempt } from '../lib/state/toasts.svelte';
   import { workspace } from '../lib/state/workspace.svelte';
   import type { Reading } from '../lib/types';
   import { ask } from '../lib/ui/dialogs.svelte';
   import Button from '../lib/ui/Button.svelte';
   import IconButton from '../lib/ui/IconButton.svelte';
+  import { agreed, gap } from '../lib/underway';
   import PageEdges from './PageEdges.svelte';
   import { reader } from './reader.svelte';
 
@@ -17,6 +21,8 @@
   let book = $state.raw<Reading | null>(null);
   let problem = $state('');
   let text = $state<HTMLElement>();
+  /** Something came that was missing in the book. */
+  let arrived = $state(false);
 
   function load() {
     problem = '';
@@ -29,6 +35,26 @@
     load();
     return () => reader.stop();
   });
+  // Other changes wait until somebody opens the book anew.
+  $effect(() =>
+    library.onChange((changes) => {
+      const missing = book?.parts.filter((part) => part.underway !== undefined) ?? [];
+      if (missing.some((part) => changes.everything || part.id in changes.content)) arrived = true;
+    }),
+  );
+  $effect(() => {
+    // What is read aloud goes by the paragraphs on the page, so those stay until it is done.
+    if (!arrived || reader.on) return;
+    arrived = false;
+    load();
+  });
+
+  async function toPaper() {
+    if (!(await attempt(() => agreed(id, 'Print')))) return;
+    // The question is gone from the page then.
+    await tick();
+    print();
+  }
 
   /** The core writes `media:<hash>`; only the interface knows where files are. */
   const withFiles = (html: string) => html.replace(/media:([0-9a-f]{64})/g, (_, hash: string) => mediaUrl(hash, 1920));
@@ -60,7 +86,7 @@
   {#if reader.available}
     <IconButton icon={reader.on ? 'pause' : 'speaker-high'} label={reader.on ? 'Stop reading aloud' : 'Read aloud from here'} on={reader.on} onclick={aloud} />
   {/if}
-  <IconButton icon="printer" label="Print or save as PDF" onclick={() => print()} />
+  <IconButton icon="printer" label="Print or save as PDF" onclick={toPaper} />
   <IconButton icon="export" label="Export" onclick={() => ask.exportNote(id)} />
 </div>
 
@@ -101,8 +127,12 @@
           {:else if i > 0}
             <hr class="scene" />
           {/if}
-          <!-- Written by the core from the note's own structure, never taken over from a page. -->
-          {@html withFiles(part.html)}
+          {#if part.underway !== undefined}
+            <p class="underway">{gap(part.underway)}</p>
+          {:else}
+            <!-- Written by the core from the note's own structure, never taken over from a page. -->
+            {@html withFiles(part.html)}
+          {/if}
           {#if part.footnotes.length}
             <ol class="footnotes">
               {#each part.footnotes as note, n (n)}<li>{@html note}</li>{/each}
@@ -192,6 +222,10 @@
   section:hover .edit,
   .edit:focus-within {
     opacity: 1;
+  }
+  .underway {
+    text-align: center;
+    color: var(--ink-2);
   }
   article :global(.reading-aloud) {
     background: var(--tint);

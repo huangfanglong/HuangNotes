@@ -180,6 +180,7 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
 
         "book.outline" => return json(lib.outline(&a.text("id")?)?),
         "book.words" => return json(lib.manuscript_words(&a.text("id")?)?),
+        "book.underway" => return json(lib.underway_in(&a.text("id")?)?),
         "book.read" => {
             // The interface knows the addresses of files; it fills them in.
             let url = |hash: &str, _: &str| Some(format!("media:{hash}"));
@@ -194,6 +195,9 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
                 out["doc"] = part.doc;
                 if !part.look.is_empty() {
                     out["look"] = Value::Object(part.look);
+                }
+                if let Some(title) = part.underway {
+                    out["underway"] = title.into();
                 }
                 out
             });

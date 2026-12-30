@@ -2,6 +2,7 @@
 mod common;
 
 use common::*;
+use huangnotes_base::types::{Changes, Event};
 use huangnotes_ui::reader::Reader;
 use huangnotes_ui::state::settings::settings;
 use huangnotes_ui::state::workspace::{View, workspace};
@@ -431,6 +432,51 @@ fn a_book_is_printed_as_one_page() {
     desk.core.answer("print.page", move |_| Ok(answer.clone()));
     desk.click(&print);
     assert_eq!(desk.rt.take_path_requests().len(), 1);
+}
+
+#[test]
+fn a_book_says_which_of_its_texts_are_still_underway() {
+    let (mut desk, [book, _, two, scene, ..]) = desk();
+    for command in ["book.texts", "book.read"] {
+        let mut answer = desk.core.run(command, json!({ "id": book })).unwrap();
+        for part in answer["parts"].as_array_mut().unwrap() {
+            let late = [(&two, "Chapter 2"), (&scene, "At night")].into_iter().find(|(id, _)| part["id"] == **id);
+            if let Some((_, title)) = late {
+                (part["underway"], part["doc"], part["html"]) = (json!(title), doc(&[""]), json!("<p><br></p>"));
+            }
+        }
+        desk.core.answer(command, move |_| Ok(answer.clone()));
+    }
+    desk.core.answer("book.underway", |_| Ok(json!(["Chapter 2", "At night"])));
+    desk.core.answer("print.page", |_| Ok(Value::Null));
+    desk.click("read-book");
+    let gap = |title: &str| format!("The text of “{title}” is still on its way from your other device.");
+    assert!(desk.shows(&gap("Chapter 2")) && desk.shows(&gap("At night")) && desk.shows("Rain."), "{}", desk.words());
+
+    // Nothing is printed before that is clear.
+    let print = button(&desk, "print");
+    desk.click(&print);
+    assert!(desk.shows("Print without the text of 2 notes?") && desk.shows("“Chapter 2” and “At night”"));
+    desk.click("question-no");
+    assert!(desk.core.calls("print.page").is_empty());
+    desk.click(&print);
+    desk.click("question-yes");
+    let page = desk.core.calls("print.page").remove(0)["html"].as_str().unwrap().to_owned();
+    assert!(page.contains(&format!("<p class=\"underway\">{}</p>", gap("At night"))) && page.contains("Rain."));
+
+    // What comes shows by itself, but not while the lines of the book are read aloud.
+    let fake = FakeSpeech::new();
+    fake.set_voices(vec![SpeechVoice::new("hazel", "Hazel", "en-GB")]);
+    desk.rt.state.set(Reader::new(Some(Speech::fake(&fake))));
+    let aloud = button(&desk, "aloud");
+    desk.click(&aloud);
+    ["book.texts", "book.read", "book.underway"].iter().for_each(|command| desk.core.heal(command));
+    let content = [(two, "new".to_owned())].into();
+    desk.core.tell(Event::Changes(Changes { content, synced: true, ..Changes::default() }));
+    desk.settle();
+    assert!(desk.shows(&gap("Chapter 2")));
+    desk.click(&aloud);
+    assert!(desk.shows("Salt on the river.") && !desk.shows("on its way"), "{}", desk.words());
 }
 
 #[test]

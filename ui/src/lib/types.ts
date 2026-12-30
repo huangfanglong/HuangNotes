@@ -221,6 +221,8 @@ export interface ReadingPart {
   words: number;
   /** How its text is set, where that differs from the book. */
   look?: OwnLook;
+  /** What the note is called, if its text hasn't arrived from another device yet. */
+  underway?: string;
 }
 
 export interface Reading {

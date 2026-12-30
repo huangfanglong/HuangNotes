@@ -63,6 +63,9 @@ pub struct ReadingPart {
     /// How its text is set, where that differs from the book.
     #[serde(skip_serializing_if = "Map::is_empty")]
     pub look: Map<String, Value>,
+    /// What the note is called, if its text hasn't arrived from another device yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underway: Option<String>,
 }
 
 /// The same with the text as it is stored, for an interface that sets it itself.
@@ -73,12 +76,16 @@ pub struct TextPart {
     pub level: u8,
     pub doc: Value,
     pub look: Map<String, Value>,
+    pub underway: Option<String>,
 }
 
 /// The note behind a section of a compiled book.
 struct Origin {
     id: String,
     look: Map<String, Value>,
+    /// Its title, if the note is known here, but not yet what it says. The section is empty then,
+    /// and whoever shows it has to say why.
+    underway: Option<String>,
 }
 
 fn rows(db: &Connection, key: Option<&Keyring>, parent: &str, depth: u32) -> Result<Vec<OutlineRow>> {
@@ -172,9 +179,20 @@ impl Library {
         Ok(out)
     }
 
-    /// Puts a book together. Any other note is taken as a book with one chapter.
+    /// Puts a book together. Any other note is taken as a book with one chapter. What is still
+    /// underway is empty in it, see `underway_in`.
     pub fn compile(&self, id: &str) -> Result<Book> {
-        Ok(self.compile_parts(id)?.0)
+        let (mut book, origins) = self.compile_parts(id)?;
+        let mut origins = origins.into_iter();
+        // Without a title nothing would be left of it but a scene break.
+        book.sections.retain(|section| origins.next().is_none_or(|o| o.underway.is_none() || section.title.is_some()));
+        Ok(book)
+    }
+
+    /// The titles of the texts in a book that haven't arrived from another device yet, in their
+    /// order.
+    pub fn underway_in(&self, id: &str) -> Result<Vec<String>> {
+        Ok(self.compile_parts(id)?.1.into_iter().filter_map(|origin| origin.underway).collect())
     }
 
     fn compile_parts(&self, id: &str) -> Result<(Book, Vec<Origin>)> {
@@ -197,9 +215,13 @@ impl Library {
         let mut origins = Vec::new();
         let is_book = note.kind == "book";
         let has_text = |doc: &Value| !text::plain(doc).trim().is_empty() || !text::files(doc).is_empty();
-        if let Some(doc) = note.content.filter(|c| note.kind == "text" && has_text(c)) {
-            book.sections.push(Section { title: (!is_book).then_some(note.title), level: 1, doc });
-            origins.push(Origin { id: id.to_owned(), look: Map::new() });
+        if note.kind == "text" {
+            let underway = note.content.is_none().then(|| note.title.clone());
+            let doc = note.content.unwrap_or_else(huangnotes_doc::empty);
+            if underway.is_some() || has_text(&doc) {
+                book.sections.push(Section { title: Some(note.title), level: 1, doc });
+                origins.push(Origin { id: id.to_owned(), look: Map::new(), underway });
+            }
         }
         let outline = self.outline(id)?;
         let titled = if has_parts(&note.meta, &outline) { 2 } else { 1 };
@@ -210,9 +232,11 @@ impl Library {
         }
         let db = self.read()?;
         for row in outline.into_iter().filter(|r| !r.outside && r.kind == "text") {
-            let doc = self.load(&db, &row.id)?.map(|(c, _)| (*c).clone()).unwrap_or_else(huangnotes_doc::empty);
+            let found = self.load(&db, &row.id)?.map(|(c, _)| (*c).clone());
+            let underway = found.is_none().then(|| row.title.clone());
+            let doc = found.unwrap_or_else(huangnotes_doc::empty);
             let print = !row.untitled && row.depth <= titled && !row.title.is_empty();
-            if !print && !has_text(&doc) {
+            if !print && underway.is_none() && !has_text(&doc) {
                 continue;
             }
             book.sections.push(Section {
@@ -220,7 +244,7 @@ impl Library {
                 level: (row.depth + base).min(6) as u8,
                 doc,
             });
-            origins.push(Origin { id: row.id, look: row.look });
+            origins.push(Origin { id: row.id, look: row.look, underway });
         }
         Ok((book, origins))
     }
@@ -229,9 +253,9 @@ impl Library {
     pub fn read_texts(&self, id: &str) -> Result<(Book, Vec<TextPart>)> {
         let (mut book, origins) = self.compile_parts(id)?;
         let sections = std::mem::take(&mut book.sections);
-        let parts = sections.into_iter().zip(origins).map(|(section, Origin { id, look })| {
+        let parts = sections.into_iter().zip(origins).map(|(section, Origin { id, look, underway })| {
             let Section { title, level, doc } = section;
-            TextPart { id, title, level, doc, look }
+            TextPart { id, title, level, doc, look, underway }
         });
         let parts = parts.collect();
         Ok((book, parts))
@@ -249,7 +273,7 @@ impl Library {
             .sections
             .iter()
             .zip(origins)
-            .map(|(section, Origin { id, look })| {
+            .map(|(section, Origin { id, look, underway })| {
                 let options = html::HtmlOptions {
                     media_url,
                     note_url: &|_| None,
@@ -269,6 +293,7 @@ impl Library {
                     footnotes: rendered.footnotes,
                     words: text::count_doc(&section.doc).words,
                     look,
+                    underway,
                 }
             })
             .collect();
@@ -424,6 +449,31 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!(parts.iter().zip(&pages).all(|(part, page)| same(part, page)));
         assert!(parts.iter().all(|part| Some(&part.doc) == lib.note(&part.id).unwrap().content.as_ref()));
+    }
+
+    #[test]
+    fn says_which_texts_are_still_underway() {
+        let lib = library();
+        let id = book(&lib);
+        lib.add_text(&id, "Chapter One", &["Opening."]);
+        let two = lib.add_text(&id, "Chapter Two", &["Middle."]);
+        let scene = lib.add_text(&two, "Mai arrives", &["Scene."]);
+        // One that nobody has written yet is whole.
+        lib.add(&id, "Chapter Three");
+        assert!(lib.underway_in(&id).unwrap().is_empty());
+
+        lib.lose_text(&two);
+        lib.lose_text(&scene);
+        assert_eq!(lib.underway_in(&id).unwrap(), ["Chapter Two", "Mai arrives"]);
+        assert_eq!(lib.underway_in(&two).unwrap(), ["Chapter Two", "Mai arrives"]);
+        let gaps = [None, Some("Chapter Two"), Some("Mai arrives"), None];
+        let (_, parts) = lib.read_texts(&id).unwrap();
+        assert_eq!(parts.iter().map(|part| part.underway.as_deref()).collect::<Vec<_>>(), gaps);
+        let (_, pages) = lib.read_through(&id, &|_, _| None).unwrap();
+        assert_eq!(pages.iter().map(|page| page.underway.as_deref()).collect::<Vec<_>>(), gaps);
+        // In a file nothing hints at a scene without its text.
+        let titles = [(Some("Chapter One"), 1), (Some("Chapter Two"), 1), (Some("Chapter Three"), 1)];
+        assert_eq!(sections(&lib.compile(&id).unwrap()), titles);
     }
 
     #[test]

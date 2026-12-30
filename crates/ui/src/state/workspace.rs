@@ -15,6 +15,7 @@ use crate::editors::Editor;
 use crate::icons::note_icon;
 use crate::state::library::{self, NewNote, ROOT, library};
 use crate::views::pane::{Body, Page};
+use crate::views::read;
 use crate::views::settings::Section;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -588,8 +589,10 @@ pub fn tell_editors(w: &mut Window, changes: &Changes) {
         if let Some(editor) = editor {
             editor.changed(w, changes);
         }
-        if let Body::Graph(graph) = body {
-            graph.changed(w, changes);
+        match body {
+            Body::Graph(graph) => graph.changed(w, changes),
+            Body::Read(page) => read::changed(w, page, changes),
+            _ => {}
         }
     }
 }

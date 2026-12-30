@@ -489,6 +489,11 @@ pub(crate) mod testing {
             .unwrap()
         }
 
+        /// As if the note had arrived from another device, but not yet what it says.
+        pub fn lose_text(&self, id: &str) {
+            self.write(|w| Ok(w.tx.execute("DELETE FROM contents WHERE note_id = ?", [id])?)).unwrap();
+        }
+
         pub fn text(&self, id: &str) -> String {
             huangnotes_doc::text::plain(&self.note(id).unwrap().content.unwrap())
         }

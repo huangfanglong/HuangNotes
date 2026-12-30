@@ -9,6 +9,8 @@ use huangnotes_base::{CallError, Window, time, with};
 use rune::{FileDialogOptions, Tx};
 use serde_json::json;
 
+use crate::underway;
+
 /// Files that go together, by the ends of their names.
 pub struct FileKind {
     name: &'static str,
@@ -119,6 +121,9 @@ pub async fn save_text(name: &str, text: String) -> Result<bool> {
 /// Exports a note or a book. False if the user backed out.
 pub async fn export(id: &str, format: &str) -> Result<bool> {
     let name: String = api::call("export.name", json!({ "id": id, "format": format })).await?;
+    if !underway::agreed(id, "Export").await? {
+        return Ok(false);
+    }
     let Some(path) = choose_path(&name).await? else { return Ok(false) };
     api::tell("export.path", json!({ "id": id, "format": format, "path": path })).await?;
     Ok(true)

@@ -7,6 +7,7 @@ vi.mock('../lib/api', async (original) => ({ ...(await original<typeof import('.
 import { library } from '../lib/state/library.svelte';
 import { workspace } from '../lib/state/workspace.svelte';
 import { ask, dialogs } from '../lib/ui/dialogs.svelte';
+import { question } from '../lib/ui/ask.svelte';
 import Dialogs from './Dialogs.svelte';
 
 const answers: Record<string, unknown> = {
@@ -78,6 +79,28 @@ describe('what was chosen in a dialog arrives, and the dialog closes', () => {
     await vi.waitUntil(() => !dialogs.open);
     flushSync();
     expect(workspace.pane.view).toEqual({ name: 'read', id: 'storm' });
+  });
+
+  it('an export, once it is clear that a text is missing', async () => {
+    answers['book.underway'] = ['Storm'];
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('words'));
+    URL.createObjectURL ??= () => 'blob:';
+    ask.exportNote('storm');
+    for (const sure of [false, true]) {
+      await press('Plain text');
+      const asked = await vi.waitUntil(() => question.now);
+      expect(asked.title).toBe('Export without the text of “Storm”?');
+      expect(fetched).not.toHaveBeenCalled();
+      question.now = null;
+      asked.resolve(sure ? '' : null);
+      // It is still there for whoever thinks better of it.
+      if (!sure) await vi.waitUntil(() => !document.querySelector('dialog [aria-busy="true"]'));
+    }
+    await vi.waitUntil(() => !dialogs.open);
+    flushSync();
+    expect(fetched).toHaveBeenCalledOnce();
+    delete answers['book.underway'];
+    fetched.mockRestore();
   });
 
   it('one dialog that opens the next', async () => {

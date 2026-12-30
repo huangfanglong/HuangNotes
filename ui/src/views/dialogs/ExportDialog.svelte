@@ -6,6 +6,7 @@
   import { attempt, toasts } from '../../lib/state/toasts.svelte';
   import { workspace } from '../../lib/state/workspace.svelte';
   import Dialog from '../../lib/ui/Dialog.svelte';
+  import { agreed } from '../../lib/underway';
 
   let { id, onclose }: { id: string; onclose: () => void } = $props();
   let busy = $state<string | null>(null);
@@ -31,7 +32,7 @@
       workspace.show({ name: 'read', id });
       return;
     }
-    const done = await attempt(() => exportNote(id, format));
+    const done = await attempt(async () => (await agreed(id, 'Export')) && exportNote(id, format));
     busy = null;
     if (done) {
       onclose();

@@ -13,6 +13,8 @@ use huangnotes_base::look::{Look, OwnLook, Paragraphs};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::underway;
+
 /// A book or a note, as the core puts it together for reading.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -39,6 +41,8 @@ pub struct Part {
     pub doc: Value,
     /// How its text is set, where that differs from the book.
     pub look: Option<Value>,
+    /// What the note is called, if its text hasn't arrived from another device yet.
+    pub underway: Option<String>,
 }
 
 const STYLE: &str = "
@@ -65,6 +69,7 @@ section > h4 { font-size: 1em; }
 [style*='text-align'] { text-indent: 0 !important; }
 .scene, p.scene-break { margin: 1.5em 0 !important; text-align: center; text-indent: 0 !important; white-space: pre; }
 p.scene-break + p { text-indent: 0; }
+.underway { text-align: center; font-style: italic; }
 blockquote { margin: 1.1em 0; padding: 0 2em; font-size: 0.96em; }
 ul, ol { margin: 0.8em 0; padding-left: 1.5em; }
 li :is(p, ul, ol) { margin: 0; text-indent: 0 !important; }
@@ -197,7 +202,12 @@ pub async fn page(book: &Printed, look: &Look) -> Result<String> {
         for (hash, url) in &pictures {
             html = html.replace(&format!("media:{hash}"), url);
         }
-        out.push_str(&html);
+        match &part.underway {
+            Some(title) => {
+                let _ = writeln!(out, "<p class=\"underway\">{}</p>", escape(&underway::gap(title)));
+            }
+            None => out.push_str(&html),
+        }
         if !part.footnotes.is_empty() {
             let _ = writeln!(out, "<ol class=\"footnotes\" start=\"{number}\">");
             // Written by the core, like the text itself.

@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use huangnotes_base::fonts::{NORMAL, STRONG};
 use huangnotes_base::look::{Look, OwnLook, SIZE};
+use huangnotes_base::types::Changes;
 use huangnotes_base::ui::{On, Plain, R2, button, icon_button, words};
 use huangnotes_base::{CallError, Id, Window, api, attempt, tasks, with};
 use huangnotes_doc::{attr, children, is_textblock, kind};
@@ -18,6 +19,7 @@ use crate::reader::{self, Reader, Said};
 use crate::state::session::{Session, set_look};
 use crate::state::settings::change;
 use crate::state::workspace::{Open, open, workspace};
+use crate::underway;
 use crate::views::dialogs;
 use crate::views::edges::{self, Edges};
 use crate::views::pane::Body;
@@ -35,6 +37,8 @@ enum Line {
     Break(usize),
     /// The text of a part.
     Text(usize),
+    /// Stands for a text that hasn't arrived from another device yet.
+    Underway(usize),
     Footnotes(usize),
     Empty,
 }
@@ -72,6 +76,8 @@ pub struct ReadPage {
     book: Option<Rc<Book>>,
     problem: Option<CallError>,
     asked: bool,
+    /// Something came that was missing in the book.
+    arrived: bool,
     edges: Id<Edges>,
     seen: Range<usize>,
     /// The parts of the book that are set.
@@ -90,7 +96,16 @@ pub fn line_key(id: Id<ReadPage>, line: usize) -> String {
 impl ReadPage {
     pub fn new(w: &mut Window, session: Id<Session>) -> Self {
         let edges = w.add(Edges::new(session));
-        Self { session, book: None, problem: None, asked: false, edges, seen: 0..0, open: BTreeMap::new() }
+        Self {
+            session,
+            book: None,
+            problem: None,
+            asked: false,
+            arrived: false,
+            edges,
+            seen: 0..0,
+            open: BTreeMap::new(),
+        }
     }
 }
 
@@ -112,13 +127,26 @@ pub fn rest(w: &Window, id: Id<ReadPage>) {
 }
 
 pub fn follow(w: &mut Window, id: Id<ReadPage>, _: &mut Tx) {
+    // What is read aloud goes by the lines of the book, so those stay until it is done.
+    let aloud = w.the::<Reader>().place(id).is_some();
     let Some(page) = w.get_mut(id) else { return };
     let (asked, edges) = (std::mem::replace(&mut page.asked, true), page.edges);
+    let again = !aloud && std::mem::take(&mut page.arrived);
     edges::follow(w, edges);
-    if !asked {
+    if !asked || again {
         load(w, id);
     }
     set_near(w, id);
+}
+
+/// Reads the book again if something came that was missing in it. Other changes wait until
+/// somebody opens it anew.
+pub fn changed(w: &mut Window, id: Id<ReadPage>, changes: &Changes) {
+    let Some(page) = w.get_mut(id) else { return };
+    let mut missing = page.book.iter().flat_map(|book| &book.printed.parts).filter(|part| part.underway.is_some());
+    if missing.any(|part| changes.everything || changes.content.contains_key(&part.id)) {
+        page.arrived = true;
+    }
 }
 
 /// Sets the parts of the book that are in view or near it, and lets go of those far away. Says
@@ -238,7 +266,11 @@ impl Text {
 impl Line {
     fn part(self) -> Option<usize> {
         match self {
-            Self::Heading(part) | Self::Break(part) | Self::Text(part) | Self::Footnotes(part) => Some(part),
+            Self::Heading(part)
+            | Self::Break(part)
+            | Self::Text(part)
+            | Self::Underway(part)
+            | Self::Footnotes(part) => Some(part),
             Self::Title | Self::Empty => None,
         }
     }
@@ -253,7 +285,7 @@ impl Book {
             } else if at > 0 {
                 lines.push(Line::Break(at));
             }
-            lines.push(Line::Text(at));
+            lines.push(if part.underway.is_some() { Line::Underway(at) } else { Line::Text(at) });
             if !text.footnotes.is_empty() {
                 lines.push(Line::Footnotes(at));
             }
@@ -276,6 +308,11 @@ impl Book {
         }
     }
 
+    /// What stands where the text of a part is missing.
+    fn gap(&self, part: usize) -> String {
+        underway::gap(self.printed.parts[part].underway.as_deref().unwrap_or_default())
+    }
+
     /// What there is to be read aloud from this place on.
     fn said(&self, from: Place) -> Vec<Said> {
         let (first, skip) = match from {
@@ -288,6 +325,7 @@ impl Book {
                 Line::Heading(part) => {
                     all.push((Place::Line(at), self.printed.parts[*part].title.clone().unwrap_or_default()));
                 }
+                Line::Underway(part) => all.push((Place::Line(at), self.gap(*part))),
                 Line::Text(part) => {
                     let blocks = children(&self.texts[*part].doc).iter().enumerate();
                     let blocks = blocks.skip(if at == first { skip } else { 0 });
@@ -375,6 +413,9 @@ fn print(w: &Window, id: Id<ReadPage>) {
     };
     let (note, look) = (session.id.clone(), session.look(w));
     attempt(async move {
+        if !underway::agreed(&note, "Print").await? {
+            return Ok(());
+        }
         let book: Printed = api::call("book.read", json!({ "id": note })).await?;
         let html = print::page(&book, &look).await?;
         // Where the system has nothing for it, the page is in a file, and a browser prints it.
@@ -470,6 +511,10 @@ fn line(w: &Window, id: Id<ReadPage>, at: usize, sheet: &Sheet) -> El {
                 None => el().h(book.guess(at, prose.letters_in_line(), prose.line_height())),
             };
             return el().w_full().child(content).hover_group_shared(format!("part-{}-{part}", id.number()));
+        }
+        Line::Underway(part) => {
+            let words = prose.letters(book.gap(part), Vec::new(), prose.style(1.0, prose.look.leading, NORMAL));
+            words.w_full().align(Align::Center).color(t.ink_2)
         }
         Line::Footnotes(part) => notes(w, &prose, &book.texts[part]),
         Line::Empty => words(t, "Nothing has been written yet.").color(t.ink_3),
@@ -591,6 +636,17 @@ mod tests {
         let all = all.map(|(place, words)| (place, words.to_owned()));
         assert_eq!(book.said(line(0)), all);
         assert_eq!(book.said(block(2, 1)), all[2..]);
+    }
+
+    #[test]
+    fn a_text_that_is_underway_is_not_passed_over() {
+        let part = print::Part { title: Some("One".into()), underway: Some("One".into()), ..print::Part::default() };
+        let printed = Printed { parts: vec![part], ..Printed::default() };
+        let book = Book::new(printed, vec![Text::new(huangnotes_doc::empty(), OwnLook::default(), 1)]);
+        assert_eq!(book.lines, [Line::Title, Line::Heading(0), Line::Underway(0)]);
+        let gap = "The text of “One” is still on its way from your other device.";
+        let all = [(Place::Line(1), "One".to_owned()), (Place::Line(2), gap.to_owned())];
+        assert_eq!(book.said(Place::Line(0)), all);
     }
 
     #[test]

@@ -283,6 +283,25 @@ fn a_book_is_exported_as_one() {
 }
 
 #[test]
+fn an_export_asks_before_it_leaves_a_text_out() {
+    let mut id = String::new();
+    let mut desk = Desk::new(|core| id = core.text("root", "Harbour", &["Words."]));
+    desk.core.answer("book.underway", |_| Ok(json!(["Harbour"])));
+    desk.right_click(&format!("line-root/{id}"));
+    desk.pick("Export");
+    desk.click("export-html");
+    assert!(desk.shows("Export without the text of “Harbour”?"), "{}", desk.words());
+    desk.click("question-no");
+    assert!(desk.has("export") && desk.core.calls("export.path").is_empty());
+    desk.click("export-html");
+    desk.click("question-yes");
+    let path = desk.dir.path().join("Harbour.html");
+    desk.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    desk.settle();
+    assert!(desk.shows("Exported.") && path.exists(), "{}", desk.words());
+}
+
+#[test]
 fn an_export_that_fails_says_why_and_the_dialog_stays() {
     let mut id = String::new();
     let mut desk = Desk::new(|core| id = core.text("root", "Harbour", &["Words."]));
