@@ -79,7 +79,11 @@ describes every table.
 - **Search.** An FTS5 index without a copy of the text. Han and Kana characters
   are indexed one by one, `đ` as `d`.
 - **Protected notes** are encrypted with a random key, which is locked with the
-  password (Argon2id, XChaCha20-Poly1305). They stay out of the index.
+  password (Argon2id, XChaCha20-Poly1305). They stay out of the index. So are files
+  that only they show, in their text, cover or history. Triggers of the writing
+  connection remember every change of that (`TOUCHED` in `db.rs`), and after the
+  transaction each file gets the form that its notes ask for (`settle_file` in
+  `files.rs`). What needs the password waits until it is there.
 - **Saving.** An editor names the version it started from. If the note has changed
   since, the core merges both. It also remembers what the editor sent (`Saved.sent`),
   because somebody who has gone on writing meanwhile has not seen the other changes:
@@ -166,6 +170,17 @@ it too. Records of encrypted text name its files; if one doesn't, nothing is
 deleted until the notes are unlocked. A file stays on the disk of a device for
 30 days after its last use.
 
+**Files of protected notes** have another name than the same files as they are, `x`
+instead of `b`. Everyone with the passphrase can read a `b`, only those who know the
+password too an `x`. A device stores a file again when its form has changed. One that
+is locked fetches no `b` of a protected note, and puts the `x` in the place of a
+readable copy that it still has, however large that is. It hands on a file that nobody
+else has all the same. An `x` can only come from a device that has the file and knows
+the password. Until one has stored it, readable copies stay. Whoever changed the form
+deletes the old one, a day later in a folder that is carried, and only once: the
+version with Tauri stores its form again when it finds it gone. The nonces of an
+encrypted file come from its hash, so all devices make the same of it.
+
 Deleting a note for good is final. Its row remains, with the edits and places that
 the device knew of which deleted it. A device with others keeps the note as a new
 one, in the same places and with everything inside.
@@ -210,8 +225,9 @@ checks that they agree, that no line is lost and that another device which comes
 changes nothing. Many of the syncs end in the middle. `tests/clear.rs` lets them
 delete for good, take notes out of the trash and clear as well, over a folder whose
 files arrive in any order. It checks that what was taken out in time is still there,
-that a new device finds everything, and that nothing else is left. `SEEDS=1-50` runs
-more of these histories.
+that a new device finds everything, and that nothing else is left. `tests/sealed.rs`
+protects and locks notes with pictures in between, and checks that each ends in one
+form, the right one. `SEEDS=1-50` runs more of these histories.
 
 The library key is random. A header on the remote holds it, locked with the sync
 passphrase. Object names and file hashes are keyed, so a remote sees sizes and

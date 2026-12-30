@@ -300,7 +300,8 @@ fn library_call(app: &App, command: &str, a: &mut Args) -> Result<Value> {
             let status = lib.protection()?;
             app.emit(Event::Protection { status });
             if status == ProtectStatus::Unlocked {
-                // It may have been waiting for that.
+                // Both may have been waiting for that.
+                app.settle_files();
                 app.sync.sync_now();
             }
             return json(status);

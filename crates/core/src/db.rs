@@ -237,6 +237,23 @@ ALTER TABLE remotes ADD COLUMN listed_at INTEGER;
 {PLACES}
 ";
 
+/// Which files may have to change their form, because other notes show them now, or a note that
+/// shows them was protected. Only the writing connection has this, and looks at it after every
+/// transaction.
+const TOUCHED: &str = "
+CREATE TEMP TABLE touched (hash TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TRIGGER use_added AFTER INSERT ON main.file_uses BEGIN
+  INSERT OR IGNORE INTO touched VALUES (new.hash);
+END;
+CREATE TEMP TRIGGER use_ended AFTER DELETE ON main.file_uses BEGIN
+  INSERT OR IGNORE INTO touched VALUES (old.hash);
+END;
+CREATE TEMP TRIGGER note_protected AFTER UPDATE OF protected ON main.notes WHEN new.protected <> old.protected BEGIN
+  INSERT OR IGNORE INTO touched SELECT hash FROM file_uses
+    WHERE owner = new.id OR owner IN (SELECT 'revision ' || id FROM revisions WHERE note_id = new.id);
+END;
+";
+
 fn tune(db: &Connection) -> Result<()> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.set_prepared_statement_cache_capacity(128);
@@ -271,6 +288,7 @@ pub(crate) fn open_writer(path: &Path) -> Result<Connection> {
             )));
         }
     }
+    db.execute_batch(TOUCHED)?;
     Ok(db)
 }
 

@@ -189,9 +189,14 @@ pub struct SealedFile {
 }
 
 impl SealedFile {
-    pub fn write(key: &Key, mut from: impl Read, len: u64, to: &Path) -> Result<()> {
+    /// `hash` is that of the plain bytes. The nonces come from it, so the same file is the same
+    /// everywhere: two devices may each store some of its parts in one place. Different files
+    /// never share a nonce.
+    pub fn write(key: &Key, hash: &str, mut from: impl Read, len: u64, to: &Path) -> Result<()> {
         let mut out = std::io::BufWriter::new(File::create(to)?);
-        let prefix: [u8; 20] = random();
+        let mut prefix = [0; 20];
+        let name = blake3::keyed_hash(&key.derive("file nonces").0, hash.as_bytes());
+        prefix.copy_from_slice(&name.as_bytes()[..20]);
         out.write_all(b"HNF1")?;
         out.write_all(&len.to_le_bytes())?;
         out.write_all(&prefix)?;
@@ -292,7 +297,8 @@ mod tests {
         let path = dir.path().join("video");
         let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let key = Key::generate();
-        SealedFile::write(&key, data.as_slice(), data.len() as u64, &path).unwrap();
+        let hash = blake3::hash(&data).to_hex();
+        SealedFile::write(&key, &hash, data.as_slice(), data.len() as u64, &path).unwrap();
         let mut file = SealedFile::open(&key, &path).unwrap();
         for (start, len) in [(0, 10), (65_530, 20), (131_072, 100_000), (199_990, 500), (0, 200_000), (300_000, 5)] {
             let end = (start + len).min(data.len());
@@ -300,5 +306,13 @@ mod tests {
             assert_eq!(file.read(start as u64, len).unwrap(), want, "{start}+{len}");
         }
         assert!(SealedFile::open(&Key::generate(), &path).unwrap().read(0, 1).is_err());
+
+        // Another device makes the same of it, and of any other file something else.
+        let (again, other) = (dir.path().join("again"), dir.path().join("other"));
+        SealedFile::write(&key, &hash, data.as_slice(), data.len() as u64, &again).unwrap();
+        assert!(std::fs::read(&again).unwrap() == std::fs::read(&path).unwrap());
+        SealedFile::write(&key, &"0".repeat(64), data.as_slice(), data.len() as u64, &other).unwrap();
+        let start = |path: &Path| std::fs::read(path).unwrap()[HEADER - 20..HEADER + 100].to_vec();
+        assert!(start(&other)[..20] != start(&path)[..20] && start(&other)[20..] != start(&path)[20..]);
     }
 }

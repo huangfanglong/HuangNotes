@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{delete_kv, get_kv, set_kv};
 use crate::error::{Error, Result};
-use crate::files::FileInfo;
+use crate::files::{self, FileInfo, must_be_sealed};
 use crate::ids::{now_ms, random_name};
 use crate::library::{Entity, Library};
 use records::{Applied, Record, Rival, Worth};
@@ -150,6 +150,10 @@ pub async fn sync(
     session.receive(&mut out).await?;
     session.heal().await?;
     session.send(&mut out).await?;
+    let files = lib.clone();
+    if let Err(e) = blocking(move || files.settle_files()).await {
+        tracing::warn!("a file of a protected note stays as it is for now: {e}");
+    }
     session.send_files(&mut out).await?;
     session.fetch_files(options, &mut out).await?;
     session.clear().await?;
@@ -569,7 +573,7 @@ impl Session<'_> {
     }
 
     async fn send_files(&self, out: &mut Outcome) -> Result<()> {
-        let (lib, id) = (self.lib.clone(), self.id);
+        let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
         let waiting: Vec<FileInfo> = blocking(move || {
             let db = lib.read()?;
             let mut query = db.prepare_cached(
@@ -578,8 +582,21 @@ impl Session<'_> {
                    AND EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = f.hash) ORDER BY size",
             )?;
             let hashes: Vec<String> = query.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-            let infos = hashes.iter().map(|h| crate::files::file(&db, h)).collect::<Result<Vec<_>>>()?;
-            Ok(infos.into_iter().flatten().collect())
+            let mut out = Vec::new();
+            for hash in hashes {
+                let Some(file) = files::file(&db, &hash)? else { continue };
+                // Without the password it can't be brought into the form that its notes ask for.
+                // It needn't go if others have stored it in that.
+                let other = must_be_sealed(&db, &hash)?.filter(|sealed| *sealed != file.sealed);
+                let there = match other {
+                    Some(sealed) => stored(&db, id, &vault, &hash, sealed, i64::MAX)?.is_some(),
+                    None => false,
+                };
+                if !there {
+                    out.push(file);
+                }
+            }
+            Ok(out)
         })
         .await?;
         let total = waiting.len() as u32;
@@ -593,7 +610,15 @@ impl Session<'_> {
     /// Sends one of so many files.
     async fn send_file(&self, file: &FileInfo, nth: u32, total: u32) -> Result<()> {
         let path = self.lib.stored_file(file);
-        let len = tokio::fs::metadata(&path).await?.len();
+        // Held open, so that all parts are of the same form even if it changes now.
+        let bytes = match tokio::fs::File::open(&path).await {
+            Ok(bytes) => bytes.into_std().await,
+            // It has just done that. The next sync sends the other one.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let bytes = std::sync::Arc::new(bytes);
+        let len = bytes.metadata()?.len();
         let size = self.part_size() as u64;
         let count = len.div_ceil(size).max(1);
         let base = clear::base(&self.vault, &file.hash, file.sealed);
@@ -612,10 +637,10 @@ impl Session<'_> {
             if there {
                 continue;
             }
-            let (vault, path, about) = (self.vault.clone(), path.clone(), name.clone());
+            let (vault, bytes, about) = (self.vault.clone(), bytes.clone(), name.clone());
             let body = blocking(move || {
                 use std::io::{Read, Seek, SeekFrom};
-                let mut file = std::fs::File::open(path)?;
+                let mut file = &*bytes;
                 file.seek(SeekFrom::Start(part * size))?;
                 let mut plain = Vec::new();
                 file.take(size).read_to_end(&mut plain)?;
@@ -626,10 +651,14 @@ impl Session<'_> {
             let (lib, id, carried) = (self.lib.clone(), self.id, self.is_carried());
             blocking(move || note_stored(&lib, id, &object, 0, &[], carried)).await?;
         }
-        let (lib, id, hash) = (self.lib.clone(), self.id, file.hash.clone());
+        let (lib, id, hash, sealed) = (self.lib.clone(), self.id, file.hash.clone(), file.sealed);
         blocking(move || {
             lib.maintain(|db| {
-                db.execute("INSERT OR IGNORE INTO sent_files VALUES (?, ?)", params![id, hash])?;
+                // Not if it has changed its form meanwhile.
+                db.execute(
+                    "INSERT OR IGNORE INTO sent_files SELECT ?, hash FROM files WHERE hash = ? AND sealed = ?",
+                    params![id, hash, sealed],
+                )?;
                 Ok(())
             })
         })
@@ -637,7 +666,7 @@ impl Session<'_> {
     }
 
     async fn fetch_files(&self, options: SyncOptions, out: &mut Outcome) -> Result<()> {
-        let lib = self.lib.clone();
+        let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
         let wanted: Vec<String> = blocking(move || {
             let db = lib.read()?;
             let mut query = db.prepare_cached(
@@ -645,7 +674,18 @@ impl Session<'_> {
                    AND EXISTS(SELECT 1 FROM file_uses u WHERE u.hash = f.hash) ORDER BY size",
             )?;
             let rows = query.query_map([options.fetch_up_to.min(i64::MAX as u64) as i64], |r| r.get(0))?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            let mut wanted: Vec<String> = rows.collect::<Result<_, _>>()?;
+            if lib.key().is_none() {
+                // Another device has encrypted some since, or decrypted them. What it stored takes
+                // the place of what is here, which can't be changed without the password. However
+                // large it is: the limit is for files that aren't here.
+                for file in files::misfits(&db)? {
+                    if stored(&db, id, &vault, &file.hash, !file.sealed, i64::MAX)?.is_some() {
+                        wanted.push(file.hash);
+                    }
+                }
+            }
+            Ok(wanted)
         })
         .await?;
         let total = wanted.len() as u32;
@@ -660,33 +700,28 @@ impl Session<'_> {
 
     /// Puts a file together from its parts. `false` while parts are missing.
     async fn fetch(&self, hash: &str) -> Result<bool> {
-        for sealed in [false, true] {
-            let (first, last) = clear::parts(&clear::base(&self.vault, hash, sealed));
-            let (lib, id) = (self.lib.clone(), self.id);
-            let parts: Vec<RemoteObject> = blocking(move || {
-                let db = lib.read()?;
-                let mut query = db.prepare_cached(
-                    "SELECT name, locator, size FROM objects
-                     WHERE remote = ? AND name > ? AND name < ? AND done <> 2 ORDER BY name",
-                )?;
-                Ok(query.query_map(params![id, first, last], object)?.collect::<Result<_, _>>()?)
-            })
-            .await?;
-            let Some(count) = parts.first().and_then(|p| p.name.rsplit('-').next()?.parse::<usize>().ok()) else {
-                continue;
+        let (lib, id, vault, of) = (self.lib.clone(), self.id, self.vault.clone(), hash.to_owned());
+        let found = blocking(move || {
+            let db = lib.read()?;
+            let forms: &[bool] = match (must_be_sealed(&db, &of)?, lib.key().is_some()) {
+                // Nobody can look at it before the password is there. Until then it would only lie
+                // here for everyone to read.
+                (Some(true), false) => &[true],
+                (Some(true), true) => &[true, false],
+                _ => &[false, true],
             };
-            // Devices with different part sizes may both have sent the file.
-            let suffix = format!("-{count:05}");
-            let parts: Vec<_> = parts.into_iter().filter(|p| p.name.ends_with(&suffix)).collect();
-            if parts.len() != count {
-                continue;
+            for &sealed in forms {
+                if let Some(parts) = stored(&db, id, &vault, &of, sealed, i64::MAX)? {
+                    return Ok(Some((sealed, parts)));
+                }
             }
-            let partial = self.lib.dir().join("files").join(format!("partial-{}", random_name(12)));
-            let done = self.assemble(hash, &parts, &partial, sealed).await;
-            let _ = tokio::fs::remove_file(&partial).await;
-            return done;
-        }
-        Ok(false)
+            Ok(None)
+        });
+        let Some((sealed, parts)) = found.await? else { return Ok(false) };
+        let partial = self.lib.dir().join("files").join(format!("partial-{}", random_name(12)));
+        let done = self.assemble(hash, &parts, &partial, sealed).await;
+        let _ = tokio::fs::remove_file(&partial).await;
+        done
     }
 
     async fn assemble(
@@ -728,6 +763,30 @@ impl Session<'_> {
 /// A cursor without the number at its end.
 fn start_of(cursor: &str) -> &str {
     cursor.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// The parts of a file in one form, if all of them have been in a place since then or longer.
+fn stored(
+    db: &rusqlite::Connection,
+    remote: i64,
+    vault: &Vault,
+    hash: &str,
+    sealed: bool,
+    since: i64,
+) -> Result<Option<Vec<RemoteObject>>> {
+    let (first, last) = clear::parts(&clear::base(vault, hash, sealed));
+    let parts: Vec<RemoteObject> = db
+        .prepare_cached(
+            "SELECT name, locator, size FROM objects
+             WHERE remote = ? AND name > ? AND name < ? AND done <> 2 AND at <= ? ORDER BY name",
+        )?
+        .query_map(params![remote, first, last, since], object)?
+        .collect::<Result<_, _>>()?;
+    // Devices with different part sizes may both have sent it.
+    let count = |part: &RemoteObject| part.name.rsplit('-').next().and_then(|count| count.parse::<usize>().ok());
+    let counts: BTreeSet<usize> = parts.iter().filter_map(count).collect();
+    let whole = counts.into_iter().find(|n| parts.iter().filter(|part| count(part) == Some(*n)).count() == *n);
+    Ok(whole.map(|n| parts.into_iter().filter(|part| count(part) == Some(n)).collect()))
 }
 
 fn object(r: &rusqlite::Row) -> rusqlite::Result<RemoteObject> {
@@ -899,6 +958,7 @@ impl Library {
                 w.tx.execute(&format!("DELETE FROM {table} WHERE remote = ?"), [id])?;
             }
             w.tx.execute("DELETE FROM remotes WHERE id = ?", [id])?;
+            w.tx.execute("DELETE FROM kv WHERE key LIKE ? || '%'", [files::swapped(id, "")])?;
             delete_kv(&w.tx, &other_key(id))?;
             delete_kv(&w.tx, &left_key(id))
         })

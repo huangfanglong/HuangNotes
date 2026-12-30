@@ -10,6 +10,7 @@ use crate::library::testing::*;
 use crate::{Place, ProtectStatus, ROOT, SearchOptions};
 
 mod clear;
+mod sealed;
 
 const PASSPHRASE: &str = "correct horse battery";
 const ALL: SyncOptions = SyncOptions { fetch_up_to: u64::MAX };

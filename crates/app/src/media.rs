@@ -48,10 +48,8 @@ fn read(
     width: Option<u32>,
     range: Option<&str>,
 ) -> huangnotes_core::Result<Response<Vec<u8>>> {
-    let known = lib.file(hash)?;
     // A protected file must not outlive its unlocking in a cache.
-    let sealed = known.as_ref().is_some_and(|f| f.is_sealed());
-    let cache = if sealed { "no-store" } else { "private, max-age=31536000, immutable" };
+    let cache = if lib.is_open_file(hash)? { "private, max-age=31536000, immutable" } else { "no-store" };
     if let Some(width) = width
         && let Some((bytes, mime)) = lib.thumbnail(hash, width)?
     {

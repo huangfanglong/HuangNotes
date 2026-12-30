@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::content::UNKNOWN;
-use crate::crypto::SealedFile;
+use crate::crypto::{Keyring, SealedFile};
+use crate::db::set_kv;
 use crate::error::{Error, Result};
 use crate::fonts::is_font;
 use crate::ids::{now_ms, random_name};
@@ -28,15 +29,9 @@ pub struct FileInfo {
     pub animated: bool,
     /// The bytes are on this device.
     pub here: bool,
+    /// Stored encrypted, because only protected notes show it.
     #[serde(skip)]
     pub(crate) sealed: bool,
-}
-
-impl FileInfo {
-    /// Stored encrypted because only protected notes use it.
-    pub fn is_sealed(&self) -> bool {
-        self.sealed
-    }
 }
 
 const COLUMNS: &str = "hash, size, mime, name, width, height, animated, here, sealed";
@@ -67,6 +62,73 @@ fn sealed_path(dir: &Path, hash: &str) -> PathBuf {
     plain_path(dir, hash).with_extension("sealed")
 }
 
+/// Whether a file has to be encrypted, which it has if only protected notes show it. Nothing if
+/// no note is known to show it.
+pub(crate) fn must_be_sealed(db: &Connection, hash: &str) -> Result<Option<bool>> {
+    if is_font(db, hash)? {
+        return Ok(Some(false));
+    }
+    // What arrives before its note is known to be protected is encrypted itself.
+    let (all, protected): (i64, i64) = db
+        .prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(n.protected = 1 OR COALESCE(r.sealed, c.sealed, 0) = 1), 0) FROM file_uses u
+               LEFT JOIN revisions r ON r.id = substr(u.owner, 10) AND u.owner LIKE 'revision %'
+               JOIN notes n ON n.id = COALESCE(r.note_id, u.owner)
+               LEFT JOIN contents c ON c.note_id = n.id AND r.id IS NULL
+             WHERE u.hash = ? AND n.purged = 0",
+        )?
+        .query_row([hash], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok((all > 0).then_some(all == protected))
+}
+
+/// A file that is here in another form than its notes ask for.
+pub(crate) fn misfit(db: &Connection, hash: &str) -> Result<Option<FileInfo>> {
+    let Some(info) = file(db, hash)?.filter(|file| file.here) else { return Ok(None) };
+    Ok(must_be_sealed(db, hash)?.is_some_and(|sealed| sealed != info.sealed).then_some(info))
+}
+
+/// All of them. Only those are looked at that are encrypted, or that a protected note shows.
+pub(crate) fn misfits(db: &Connection) -> Result<Vec<FileInfo>> {
+    let hashes: Vec<String> = db
+        .prepare_cached(
+            "SELECT hash FROM files WHERE here = 1 AND sealed = 1
+             UNION SELECT f.hash FROM notes n JOIN file_uses u ON u.owner = n.id JOIN files f ON f.hash = u.hash
+               WHERE n.protected = 1 AND f.here = 1 AND f.sealed = 0
+             UNION SELECT f.hash FROM notes n JOIN revisions r ON r.note_id = n.id
+               JOIN file_uses u ON u.owner = 'revision ' || r.id JOIN files f ON f.hash = u.hash
+               WHERE n.protected = 1 AND f.here = 1 AND f.sealed = 0",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut found = Vec::new();
+    for hash in hashes {
+        found.extend(misfit(db, &hash)?);
+    }
+    Ok(found)
+}
+
+/// Those of them that this transaction made so.
+pub(crate) fn touched(db: &Connection) -> Result<Vec<String>> {
+    let hashes: Vec<String> =
+        db.prepare_cached("SELECT hash FROM touched")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    if hashes.is_empty() {
+        return Ok(hashes);
+    }
+    db.prepare_cached("DELETE FROM touched")?.execute([])?;
+    let mut found = Vec::new();
+    for hash in hashes {
+        if misfit(db, &hash)?.is_some() {
+            found.push(hash);
+        }
+    }
+    Ok(found)
+}
+
+/// What a file is remembered under that was stored in another form in a place before.
+pub(crate) fn swapped(remote: i64, hash: &str) -> String {
+    format!("swapped:{remote}:{hash}")
+}
+
 /// A file being added piece by piece.
 pub struct Upload {
     lib: Library,
@@ -93,10 +155,16 @@ impl Upload {
         fs::create_dir_all(to.parent().unwrap_or(self.lib.dir()))?;
         self.lib.write(|w| {
             // In here, so that the same file isn't cleared away at this moment.
-            if file(&w.tx, &hash)?.is_some_and(|known| known.sealed) {
-                // Already here for a protected note. The new use is a plain one.
+            let sealed = file(&w.tx, &hash)?.filter(|known| known.here && known.sealed);
+            // Already here for a protected note. If an open one is to show it as well, it is
+            // decrypted once that is known.
+            let stays = sealed.is_some() && self.lib.opens(&hash);
+            if stays {
+                fs::remove_file(&self.path)?;
+            } else if let Some(sealed) = sealed {
                 fs::rename(&self.path, &to)?;
                 let _ = fs::remove_file(sealed_path(self.lib.dir(), &hash));
+                w.has_new_form(&FileInfo { sealed: false, ..sealed })?;
             } else if to.exists() {
                 fs::remove_file(&self.path)?;
             } else {
@@ -104,8 +172,8 @@ impl Upload {
             }
             w.tx.execute(
                 "INSERT INTO files (hash, size, mime, name, width, height, animated, created_at, here, clock)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                 ON CONFLICT DO UPDATE SET here = 1, sealed = 0, unused_since = NULL",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+                 ON CONFLICT DO UPDATE SET here = 1, sealed = ?10, unused_since = NULL",
                 params![
                     hash,
                     self.size as i64,
@@ -115,7 +183,8 @@ impl Upload {
                     found.height,
                     found.animated,
                     now_ms(),
-                    w.stamp()
+                    w.stamp(),
+                    stays
                 ],
             )?;
             w.mark(Entity::File, &hash)
@@ -198,6 +267,17 @@ impl Library {
     }
 
     pub fn open_file(&self, hash: &str) -> Result<OpenFile> {
+        // It may be changing its form at this moment.
+        for _ in 0..3 {
+            match self.open_file_now(hash) {
+                Err(Error::File(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+                done => return done,
+            }
+        }
+        self.open_file_now(hash)
+    }
+
+    fn open_file_now(&self, hash: &str) -> Result<OpenFile> {
         let missing = || Error::invalid("That file isn't in the library.");
         if !valid_hash(hash) {
             return Err(missing());
@@ -251,8 +331,71 @@ impl Library {
             let partial = cache.join(format!("partial-{}", random_name(12)));
             fs::write(&partial, &out)?;
             fs::rename(&partial, path)?;
+            // It may have been encrypted meanwhile.
+            if self.file(hash)?.is_some_and(|now| now.sealed) {
+                remove_thumbnails(self.dir(), hash);
+            }
         }
         Ok(Some((out, mime)))
+    }
+
+    /// Whether an open note shows this file. Others must not get into any cache.
+    pub fn is_open_file(&self, hash: &str) -> Result<bool> {
+        Ok(must_be_sealed(&*self.read()?, hash)? == Some(false))
+    }
+
+    /// Whether an encrypted file can be read with the password that is open now.
+    fn opens(&self, hash: &str) -> bool {
+        self.key().is_some_and(|key| key.derive("files").open_file(&sealed_path(self.dir(), hash)).is_ok())
+    }
+
+    /// Encrypts files that only protected notes show, and decrypts files that an open note shows.
+    /// Without the password that has to wait, or another device does it and sends them on.
+    pub fn settle_files(&self) -> Result<()> {
+        if self.key().is_none() {
+            return Ok(());
+        }
+        let odd = misfits(&*self.read()?)?;
+        odd.iter().try_for_each(|file| self.settle_file(&file.hash))
+    }
+
+    /// The same for one file. Large ones take a while, so nobody else has to wait meanwhile.
+    pub(crate) fn settle_file(&self, hash: &str) -> Result<()> {
+        let Some(key) = self.key().map(|key| key.derive("files")) else { return Ok(()) };
+        let Some(old) = misfit(&*self.read()?, hash)? else { return Ok(()) };
+        let from = self.stored_file(&old);
+        let new = FileInfo { sealed: !old.sealed, ..old };
+        let partial = self.dir().join("files").join(format!("partial-{}", random_name(12)));
+        let done = change_form(&key, &new, &from, &partial).and_then(|()| {
+            self.write(|w| {
+                // Its notes, or another thread, may have changed it meanwhile.
+                if misfit(&w.tx, hash)?.is_none_or(|now| now.sealed == new.sealed) {
+                    return Ok(false);
+                }
+                fs::rename(&partial, self.stored_file(&new))?;
+                w.has_new_form(&new)?;
+                Ok(true)
+            })
+        });
+        // Gone already if it was put into its place.
+        let _ = fs::remove_file(&partial);
+        if done? {
+            self.drop_other_form(hash)?;
+        }
+        Ok(())
+    }
+
+    /// Removes what is left of a file in the form that it no longer has. Nobody can change that
+    /// form meanwhile, or add the file once more, for that takes the writing connection too.
+    fn drop_other_form(&self, hash: &str) -> Result<()> {
+        self.maintain(|db| {
+            let Some(file) = file(db, hash)?.filter(|file| file.here) else { return Ok(()) };
+            if file.sealed {
+                remove_thumbnails(self.dir(), hash);
+            }
+            let _ = fs::remove_file(self.stored_file(&FileInfo { sealed: !file.sealed, ..file }));
+            Ok(())
+        })
     }
 
     /// Stores a file that arrived from another device.
@@ -261,6 +404,9 @@ impl Library {
         fs::create_dir_all(to.parent().unwrap_or(self.dir()))?;
         fs::rename(partial, &to)?;
         self.write_from(Some(0), |w| {
+            if let Some(old) = file(&w.tx, hash)?.filter(|old| old.here && old.sealed != sealed) {
+                w.has_new_form(&FileInfo { sealed, ..old })?;
+            }
             w.tx.execute("UPDATE files SET here = 1, sealed = ? WHERE hash = ?", params![sealed, hash])?;
             let owners: Vec<String> =
                 w.tx.prepare("SELECT owner FROM file_uses WHERE hash = ? AND owner NOT LIKE 'revision %'")?
@@ -273,7 +419,12 @@ impl Library {
                 }
             }
             Ok(())
-        })
+        })?;
+        self.drop_other_form(hash)?;
+        if let Err(e) = self.settle_file(hash) {
+            tracing::warn!("a file of a protected note stays as it came for now: {e}");
+        }
+        Ok(())
     }
 
     /// Notes since when nothing shows a file, and which are shown again.
@@ -300,6 +451,14 @@ impl Library {
     /// notes still show them.
     pub fn clear_unused_files(&self) -> Result<()> {
         self.mark_unused_files()?;
+        // If the power went just as a file was encrypted, it may still lie there as it was.
+        let sealed: Vec<String> = self
+            .read()?
+            .prepare("SELECT hash FROM files WHERE here = 1 AND sealed = 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        sealed.iter().try_for_each(|hash| self.drop_other_form(hash))?;
+        self.clear_partial_files();
         let old: Vec<FileInfo> = self
             .read()?
             .prepare(&format!(
@@ -325,6 +484,24 @@ impl Library {
         Ok(())
     }
 
+    /// Removes what the app was writing when it ended. A day later nobody goes on with it.
+    fn clear_partial_files(&self) {
+        let day = std::time::Duration::from_secs(86_400);
+        for folder in ["files", "thumbnails"] {
+            for entry in fs::read_dir(self.dir().join(folder)).into_iter().flatten().flatten() {
+                let old = || {
+                    entry
+                        .metadata()
+                        .and_then(|file| file.modified())
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > day))
+                };
+                if entry.file_name().to_string_lossy().starts_with("partial-") && old() {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
     /// The file as it is stored, for sending it on.
     pub(crate) fn stored_file(&self, info: &FileInfo) -> PathBuf {
         if info.sealed { sealed_path(self.dir(), &info.hash) } else { plain_path(self.dir(), &info.hash) }
@@ -336,49 +513,30 @@ pub(crate) fn file(db: &Connection, hash: &str) -> Result<Option<FileInfo>> {
 }
 
 impl Write<'_> {
-    /// Encrypts files that only protected notes use, and decrypts files that
-    /// an open note uses.
-    pub fn reseal_files(&self, hashes: &[String]) -> Result<()> {
-        let key = self.lib.key().ok_or(Error::Locked)?.derive("files");
-        let dir = self.lib.dir();
-        for hash in hashes {
-            let Some(info) = file(&self.tx, hash)?.filter(|f| f.here) else { continue };
-            if is_font(&self.tx, hash)? {
-                continue;
-            }
-            let open_use: bool = self.tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM file_uses u
-                   LEFT JOIN revisions r ON u.owner = 'revision ' || r.id
-                   JOIN notes n ON n.id = COALESCE(r.note_id, u.owner)
-                 WHERE u.hash = ? AND n.protected = 0 AND n.purged = 0)",
-                [hash],
-                |r| r.get(0),
-            )?;
-            let (plain, sealed) = (plain_path(dir, hash), sealed_path(dir, hash));
-            if open_use == !info.sealed {
-                continue;
-            }
-            if open_use {
-                let mut file = key.open_file(&sealed)?;
-                let mut out = File::create(&plain)?;
-                let mut at = 0;
-                while at < file.len {
-                    let bytes = file.read(at, 1 << 20)?;
-                    out.write_all(&bytes)?;
-                    at += bytes.len() as u64;
-                }
-                out.sync_all()?;
-            } else {
-                SealedFile::write(key.first(), File::open(&plain)?, info.size, &sealed)?;
-                remove_thumbnails(dir, hash);
-            }
-            self.tx.execute("UPDATE files SET sealed = ? WHERE hash = ?", params![!open_use, hash])?;
-            // The database row is not committed yet, but losing power between
-            // the two would only leave a second copy behind, not a hole.
-            let _ = fs::remove_file(if open_use { sealed } else { plain });
-        }
-        Ok(())
+    /// Every place gets the file in this form as well, and the other one goes there.
+    fn has_new_form(&self, file: &FileInfo) -> Result<()> {
+        self.tx.execute("UPDATE files SET sealed = ? WHERE hash = ?", params![file.sealed, file.hash])?;
+        self.tx.execute("DELETE FROM sent_files WHERE hash = ?", [&file.hash])?;
+        let remotes: Vec<i64> =
+            self.tx.prepare("SELECT id FROM remotes")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        remotes.into_iter().try_for_each(|remote| set_kv(&self.tx, &swapped(remote, &file.hash), ""))
     }
+}
+
+/// Writes a file once more in the form that `file` says.
+fn change_form(key: &Keyring, file: &FileInfo, from: &Path, to: &Path) -> Result<()> {
+    if file.sealed {
+        return SealedFile::write(key.first(), &file.hash, File::open(from)?, file.size, to);
+    }
+    let mut sealed = key.open_file(from)?;
+    let mut out = File::create(to)?;
+    let mut at = 0;
+    while at < sealed.len {
+        let bytes = sealed.read(at, 1 << 20)?;
+        out.write_all(&bytes)?;
+        at += bytes.len() as u64;
+    }
+    Ok(out.sync_all()?)
 }
 
 fn remove_thumbnails(dir: &Path, hash: &str) {
@@ -620,6 +778,95 @@ mod tests {
         let (bytes, mime) = lib.thumbnail(&file.hash, 400).unwrap().unwrap();
         assert_eq!((mime, dimensions(&bytes)), ("image/jpeg", Some((480, 240))));
         assert!(lib.thumbnail(&file.hash, 1500).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_is_encrypted_while_only_protected_notes_show_it() {
+        const PASSWORD: &str = "a long password";
+        let lib = library();
+        let (diary, harbour) = (lib.add_text(crate::ROOT, "Diary", &["Secret."]), lib.add(crate::ROOT, "Harbour"));
+        lib.set_password(PASSWORD).unwrap();
+        lib.protect(&diary, true, false).unwrap();
+        let file = lib.add_file("lamp.png", &picture(300, 200)).unwrap();
+        let forms = || (plain_path(lib.dir(), &file.hash).exists(), sealed_path(lib.dir(), &file.hash).exists());
+        let (readable, encrypted) = ((true, false), (false, true));
+        let cover = |note: &str, cover: serde_json::Value| {
+            lib.set_meta(note, serde_json::json!({ "cover": cover }).as_object().unwrap()).unwrap();
+        };
+        let hash = serde_json::Value::from(file.hash.clone());
+        assert_eq!((forms(), lib.is_open_file(&file.hash).unwrap()), (readable, false));
+        // Put into the text of the protected note.
+        let note = lib.note(&diary).unwrap();
+        let mut content = note.content.unwrap();
+        let figure = serde_json::json!({ "type": "figure", "attrs": { "file": file.hash } });
+        content["content"].as_array_mut().unwrap().push(figure);
+        lib.save(&diary, content, note.hash.as_deref(), None).unwrap();
+        assert_eq!(forms(), encrypted);
+        // The same picture once more doesn't change that.
+        lib.add_file("again.png", &picture(300, 200)).unwrap();
+        assert_eq!(forms(), encrypted);
+        assert_eq!(lib.open_file(&file.hash).unwrap().read_all().unwrap(), picture(300, 200));
+
+        // An open note shows it as well, for a while.
+        cover(&harbour, hash.clone());
+        assert_eq!((forms(), lib.is_open_file(&file.hash).unwrap()), (readable, true));
+        lib.thumbnail(&file.hash, 160).unwrap().unwrap();
+        let thumbnails = || std::fs::read_dir(lib.dir().join("thumbnails")).unwrap().count();
+        assert_eq!(thumbnails(), 1);
+        cover(&harbour, serde_json::Value::Null);
+        assert_eq!((forms(), thumbnails()), (encrypted, 0));
+
+        // Without the password everything stays as it is, until it is there again.
+        lib.lock().unwrap();
+        cover(&harbour, hash);
+        assert!(forms() == encrypted && matches!(lib.open_file(&file.hash), Err(Error::Locked)));
+        lib.unlock(PASSWORD).unwrap();
+        lib.settle_files().unwrap();
+        assert_eq!(forms(), readable);
+        lib.lock().unwrap();
+        cover(&harbour, serde_json::Value::Null);
+        assert_eq!(forms(), readable);
+        lib.unlock(PASSWORD).unwrap();
+        lib.settle_files().unwrap();
+        assert_eq!(forms(), encrypted);
+
+        // What was left behind when the power went doesn't stay.
+        std::fs::write(plain_path(lib.dir(), &file.hash), picture(300, 200)).unwrap();
+        let [old, new] = ["partial-old", "partial-new"].map(|name| lib.dir().join("files").join(name));
+        [&old, &new].iter().for_each(|path| std::fs::write(path, picture(300, 200)).unwrap());
+        let days = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+        File::options().write(true).open(&old).unwrap().set_modified(days).unwrap();
+        lib.clear_unused_files().unwrap();
+        assert_eq!((forms(), old.exists(), new.exists()), (encrypted, false, true));
+        lib.protect(&diary, false, false).unwrap();
+        assert_eq!(forms(), readable);
+        assert_eq!(lib.open_file(&file.hash).unwrap().read_all().unwrap(), picture(300, 200));
+    }
+
+    #[test]
+    fn a_version_in_the_history_shows_its_files_too() {
+        let lib = library();
+        let note = lib.add_text(crate::ROOT, "Harbour", &["Open."]);
+        let diary = lib.add_text(crate::ROOT, "Diary", &["Secret."]);
+        lib.set_password("a long password").unwrap();
+        let file = lib.add_file("lamp.png", &picture(30, 20)).unwrap();
+        let write = |note: &str, with: bool| {
+            let base = lib.note(note).unwrap().hash;
+            let mut content = doc(&["Words."]);
+            if with {
+                let figure = serde_json::json!({ "type": "figure", "attrs": { "file": file.hash } });
+                content["content"].as_array_mut().unwrap().push(figure);
+            }
+            lib.save(note, content, base.as_deref(), None).unwrap();
+        };
+        let encrypted = || !plain_path(lib.dir(), &file.hash).exists();
+        [&note, &diary].iter().for_each(|note| write(note, true));
+        lib.protect(&diary, true, false).unwrap();
+        lib.keep(&note, "With the lamp").unwrap();
+        write(&note, false);
+        assert!(!encrypted(), "an older version of an open note shows it");
+        lib.protect(&note, true, false).unwrap();
+        assert!(encrypted());
     }
 
     #[test]

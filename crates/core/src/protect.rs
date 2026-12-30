@@ -132,6 +132,11 @@ impl Library {
             let notes = if inside { subtree(&w.tx, id)? } else { vec![id.to_owned()] };
             notes.iter().try_for_each(|note| w.protect(note, on))
         })?;
+        // That has just been done. Only now is it told if it didn't work.
+        self.settle_files().map_err(|e| {
+            let done = if on { "protected, but a file in it isn't encrypted" } else { "open, but a file in it isn't" };
+            Error::invalid(format!("The note is {done} yet. {e}"))
+        })?;
         if on {
             // Old words linger in the index and the write-ahead log until both
             // are rewritten. On a large library that takes a moment.
@@ -183,15 +188,6 @@ impl Write<'_> {
         self.reseal_content(id, &key, on)?;
         self.protect_versions(id, on)?;
         self.index(id)?;
-        let files: Vec<String> = self
-            .tx
-            .prepare(
-                "SELECT DISTINCT hash FROM file_uses WHERE owner = ?1
-                   OR owner IN (SELECT 'revision ' || id FROM revisions WHERE note_id = ?1)",
-            )?
-            .query_map([id], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        self.reseal_files(&files)?;
         self.changed_note(id);
         self.mark(Entity::Note, id)
     }

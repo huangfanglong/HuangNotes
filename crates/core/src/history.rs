@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::content::{body, seal_name};
+use crate::content::{body, files_of_any_kind, seal_name};
 use crate::error::{Error, Result};
 use crate::ids::{Versions, new_id, now_ms};
 use crate::library::{Entity, Library, Write, exists};
@@ -165,15 +165,22 @@ impl Write<'_> {
                  SELECT ?1, id, ?2, ?3, ?4, title, words, ?5, ?6, ?7, ?8 FROM notes WHERE id = ?9",
             )?
             .execute(params![id, now_ms(), reason.name(), label, now.bytes, now.sealed, versions, clock, note])?;
-        // How a text is set has nothing to do with its versions. A sketch says itself
-        // what its texts are drawn in.
-        self.tx
-            .prepare_cached(
-                "INSERT OR IGNORE INTO file_uses SELECT u.hash, ? FROM file_uses u
-                 JOIN notes n ON n.id = u.owner LEFT JOIN files f ON f.hash = u.hash
-                 WHERE u.owner = ? AND (n.kind = 'sketch' OR COALESCE(f.mime, '') NOT LIKE 'font/%')",
-            )?
-            .execute([format!("revision {id}"), note.to_owned()])?;
+        // It shows what its content shows, which is what every other device finds in it. The cover
+        // and how a text is set have nothing to do with versions.
+        let owner = format!("revision {id}");
+        match self.lib.load(&self.tx, note) {
+            Ok(content) => {
+                let shown = content.map(|(content, _)| files_of_any_kind(&content)).unwrap_or_default();
+                self.put_file_uses(&owner, &shown)?;
+            }
+            // Then it is at least one of those that the note shows.
+            Err(Error::Locked) => {
+                self.tx
+                    .prepare_cached("INSERT OR IGNORE INTO file_uses SELECT hash, ? FROM file_uses WHERE owner = ?")?
+                    .execute([&owner, note])?;
+            }
+            Err(e) => return Err(e),
+        }
         self.mark(Entity::Revision, &id)?;
         if reason == Reason::Auto {
             self.thin_out(note)?;

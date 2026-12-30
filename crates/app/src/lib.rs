@@ -155,6 +155,7 @@ impl App {
                     if let Ok(Err(e)) = tokio::task::spawn_blocking(move || lib.clear_unused_files()).await {
                         tracing::warn!("clearing unused files failed: {e}");
                     }
+                    app.settle_files();
                     let keep = app.lib.local("backups").ok().flatten().and_then(|v| v.as_u64()).unwrap_or(7);
                     if keep > 0 {
                         let lib = app.lib.clone();
@@ -177,6 +178,17 @@ impl App {
                     }
                     trash_in = 3 * 60;
                 }
+            }
+        });
+    }
+
+    /// Encrypts and decrypts files that couldn't be when their notes asked for it. Large ones
+    /// take a while, so nobody waits for that.
+    pub(crate) fn settle_files(&self) {
+        let lib = self.lib.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = lib.settle_files() {
+                tracing::warn!("a file of a protected note stays as it is for now: {e}");
             }
         });
     }

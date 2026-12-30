@@ -15,10 +15,11 @@ use huangnotes_remote::RemoteObject;
 use rusqlite::params;
 
 use super::records::{self, Record, Worth};
-use super::{Item, Packed, Session, Vault, blocking, make_pack, object};
+use super::{Item, Packed, Session, Vault, blocking, make_pack, object, stored};
 use crate::content::UNKNOWN;
-use crate::db::{get_kv, set_kv};
+use crate::db::{delete_kv, get_kv, set_kv};
 use crate::error::Result;
+use crate::files::{must_be_sealed, swapped};
 use crate::ids::now_ms;
 use crate::library::{Entity, Library, Write};
 
@@ -300,6 +301,40 @@ fn unused(lib: &Library, id: i64, vault: &Vault) -> Result<(Vec<String>, Vec<Rem
     Ok((hashes, objects))
 }
 
+/// Files that have changed their form on this device, with the parts of the old one that are still
+/// on the remote. The new one has to be there since `before`. Every device deletes the old form
+/// once and never again, or two that don't agree would delete and store for ever. An older
+/// HuangNotes stores its form again when it is gone.
+fn outdated(lib: &Library, id: i64, vault: &Vault, before: i64) -> Result<(Vec<String>, Vec<RemoteObject>)> {
+    let (mut hashes, mut objects) = (Vec::new(), Vec::new());
+    let db = lib.read()?;
+    let begin = swapped(id, "");
+    let all: Vec<String> = db
+        .prepare_cached("SELECT substr(key, length(?1) + 1) FROM kv WHERE substr(key, 1, length(?1)) = ?1")?
+        .query_map([&begin], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut find = db.prepare_cached(
+        "SELECT name, locator, size FROM objects WHERE remote = ? AND name > ? AND name < ? AND done <> 2",
+    )?;
+    for hash in all {
+        let mut there = |sealed: bool| -> Result<Vec<RemoteObject>> {
+            let (first, last) = parts(&base(vault, &hash, sealed));
+            Ok(find.query_map(params![id, first, last], object)?.collect::<Result<_, _>>()?)
+        };
+        let (plain, sealed) = (there(false)?, there(true)?);
+        let old = match must_be_sealed(&db, &hash)? {
+            Some(true) if plain.is_empty() || stored(&db, id, vault, &hash, true, before)?.is_some() => plain,
+            Some(false) if sealed.is_empty() || stored(&db, id, vault, &hash, false, before)?.is_some() => sealed,
+            None if plain.is_empty() && sealed.is_empty() => plain,
+            // It isn't clear yet which one is to stay, or that one isn't there.
+            _ => continue,
+        };
+        hashes.push(hash);
+        objects.extend(old);
+    }
+    Ok((hashes, objects))
+}
+
 impl Session<'_> {
     /// Sends again what stood only in packs that are gone. Whoever writes packs
     /// anew does that before deleting the old ones, but the new ones may take a
@@ -406,7 +441,17 @@ impl Session<'_> {
     async fn clear_files(&self) -> Result<()> {
         let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
         let (hashes, objects) = blocking(move || unused(&lib, id, &vault)).await?;
-        self.delete(objects, hashes).await
+        self.delete(objects, hashes).await?;
+        let (lib, id, vault) = (self.lib.clone(), self.id, self.vault.clone());
+        // Another program may need a while to carry the new form on.
+        let before = now_ms() - if self.is_carried() { DAY } else { 0 };
+        let (hashes, objects) = blocking(move || outdated(&lib, id, &vault, before)).await?;
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        self.delete(objects, Vec::new()).await?;
+        let lib = self.lib.clone();
+        blocking(move || lib.write(|w| hashes.iter().try_for_each(|hash| delete_kv(&w.tx, &swapped(id, hash))))).await
     }
 
     async fn delete(&self, objects: Vec<RemoteObject>, files: Vec<String>) -> Result<()> {

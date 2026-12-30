@@ -14,6 +14,7 @@ use crate::ROOT;
 use crate::crypto::Keyring;
 use crate::db::{self, Pool, Reader};
 use crate::error::{Error, Result};
+use crate::files;
 use crate::fonts;
 use crate::ids::{Clock, now_ms, random_name};
 
@@ -184,18 +185,19 @@ impl Library {
 
     /// Like `write`, for changes that arrived from a remote.
     pub(crate) fn write_from<T>(&self, remote: Option<i64>, work: impl FnOnce(&Write) -> Result<T>) -> Result<T> {
-        let (out, mut changes) = {
+        let (out, mut changes, odd) = {
             let mut db = self.0.writer.lock();
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let write = Write { tx, lib: self, remote, changes: RefCell::default() };
             let out = work(&write)?;
+            let odd = files::touched(&write.tx)?;
             let Write { tx, changes, .. } = write;
             let changes = changes.into_inner();
             if !changes.is_empty() {
                 db::set_kv(&tx, "clock", &self.0.clock.stamp())?;
             }
             tx.commit()?;
-            (out, changes)
+            (out, changes, odd)
         };
         if !changes.is_empty() {
             changes.synced = remote.is_some();
@@ -204,6 +206,12 @@ impl Library {
             }
             // Fails only when nobody listens.
             let _ = self.0.events.send(changes);
+        }
+        for hash in odd {
+            // What was written is stored all the same. The next sweep tries it again.
+            if let Err(e) = self.settle_file(&hash) {
+                tracing::warn!("a file of a protected note stays as it is for now: {e}");
+            }
         }
         Ok(out)
     }

@@ -9,7 +9,7 @@ use crate::FileInfo;
 /// A folder that another program carries between devices. Each device has its
 /// own copy, and what others changed gets there late and in any order.
 #[derive(Clone)]
-struct Carried {
+pub(super) struct Carried {
     all: Arc<Mutex<Folders>>,
     me: usize,
 }
@@ -22,12 +22,12 @@ struct Folders {
 }
 
 impl Carried {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { all: Arc::new(Mutex::new(Folders { copies: vec![BTreeMap::new()], ..Folders::default() })), me: 0 }
     }
 
     /// One more device, whose folder begins as a copy of the first.
-    fn another(&self) -> Self {
+    pub(super) fn another(&self) -> Self {
         let mut all = self.all.lock();
         let copy = all.copies[0].clone();
         all.copies.push(copy);
@@ -35,7 +35,7 @@ impl Carried {
     }
 
     /// Something that is underway arrives.
-    fn carry(&self, dice: &mut dyn FnMut(usize) -> usize) -> bool {
+    pub(super) fn carry(&self, dice: &mut dyn FnMut(usize) -> usize) -> bool {
         let mut all = self.all.lock();
         if all.underway.is_empty() {
             return false;
@@ -52,7 +52,7 @@ impl Carried {
     }
 
     /// Everything that is underway to one device arrives.
-    fn carry_to(&self, to: &Self) {
+    pub(super) fn carry_to(&self, to: &Self) {
         let mut all = self.all.lock();
         let (here, rest) = std::mem::take(&mut all.underway).into_iter().partition(|(t, _, _)| *t == to.me);
         all.underway = rest;
@@ -76,7 +76,7 @@ impl Carried {
         };
     }
 
-    fn files(&self) -> Vec<(String, Vec<u8>)> {
+    pub(super) fn files(&self) -> Vec<(String, Vec<u8>)> {
         self.all.lock().copies[self.me].clone().into_iter().collect()
     }
 }
@@ -119,7 +119,7 @@ impl Remote for Carried {
 
 impl<R: Remote + Clone> Device<R> {
     /// Lets time go by, as far as the clearing can tell.
-    fn wait(&self, hours: i64) {
+    pub(super) fn wait(&self, hours: i64) {
         let ms = hours * 3_600_000;
         self.lib
             .maintain(|db| {
@@ -134,7 +134,7 @@ impl<R: Remote + Clone> Device<R> {
     }
 
     /// Whether every file that a note shows is on this device.
-    fn has_all_files(&self) -> bool {
+    pub(super) fn has_all_files(&self) -> bool {
         let away: i64 = self
             .read()
             .unwrap()
@@ -147,11 +147,11 @@ impl<R: Remote + Clone> Device<R> {
         away == 0
     }
 
-    fn picture(&self, name: &str) -> FileInfo {
+    pub(super) fn picture(&self, name: &str) -> FileInfo {
         self.add_file(&format!("{name}.gif"), format!("GIF89a {name}").as_bytes()).unwrap()
     }
 
-    fn show(&self, note: &str, picture: Option<&FileInfo>) {
+    pub(super) fn show(&self, note: &str, picture: Option<&FileInfo>) {
         let cover = picture.map_or(Value::Null, |p| p.hash.clone().into());
         self.set_meta(note, json!({ "cover": cover }).as_object().unwrap()).unwrap();
     }
