@@ -62,4 +62,13 @@ mod tests {
         assert!(some.iter().all(|part| text.contains(part)));
         assert!(!text.contains("scripts/notices.js"), "what is meant for the script is no text");
     }
+
+    #[test]
+    fn a_license_that_has_blocks_itself_stays_in_one_piece() {
+        let doc = text(true);
+        let mut blocks = doc["content"].as_array().unwrap().iter().map(plain);
+        let pointers = blocks.find(|text| text.contains("Chromium Windows Cursor Bitmaps")).unwrap();
+        assert!(pointers.contains("Copyright 2015 The Chromium Authors"));
+        assert!(pointers.contains("EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."));
+    }
 }

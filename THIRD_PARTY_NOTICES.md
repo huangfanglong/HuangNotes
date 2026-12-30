@@ -31,6 +31,10 @@ Open Font License.
 The signs on buttons and notes are from [Phosphor](https://phosphoricons.com), under the
 license of MIT, Copyright (c) 2023 Phosphor Icons.
 
+Some mouse pointers, such as the hands for grabbing, are from
+[Chromium](https://www.chromium.org), Copyright 2015 The Chromium Authors. They come with
+Rune, and their license is below, at `rune`.
+
 ## Code
 
 These parts of HuangNotes were written after the code of others. All of that is under the
@@ -47,6 +51,9 @@ fractional-indexing, which is in the public domain (CC0 1.0).
 | `crates/sketch/src/rough` | Rough.js, hachure-fill, points-on-curve, points-on-path | Copyright (c) 2019, 2020, 2023 Preet Shihn |
 | `crates/sketch/src/freehand.rs` | perfect-freehand | Copyright (c) 2021 Stephen Ruiz Ltd |
 | `crates/sketch/src/order.rs` | fractional-indexing | |
+
+The colours of code in the desktop app come from `@pierre/highlights`, Copyright 2025 Pierre
+Computer Company, under the Apache License 2.0. It is a part of `rune-highlights`.
 
 ## Hyphenation
 
@@ -213,7 +220,7 @@ The programs for Windows, the page that a server shows and the web clipper conta
 - `png-chunk-text`, `png-chunks-encode`, `png-chunks-extract`: Copyright (c) 2015 Hugh Kennedy
 - `points-on-path`: Copyright (c) 2020 Preet
 - `precomputed-hash`: Copyright (c) 2017 Emilio Cobos Álvarez
-- `procwatch`, `rune`, `rune-alloc`, `rune-codecs`, `rune-core`, `rune-cpu-boot`, `rune-deflate`, `rune-devtools`, `rune-edit`, `rune-el`, `rune-font`, `rune-gpu`, `rune-highlights`, `rune-host`, `rune-image`, `rune-jpeg`, `rune-json`, `rune-justify`, `rune-layout`, `rune-media-av`, `rune-media-surface`, `rune-motion`, `rune-paint`, `rune-present`, `rune-preview`, `rune-render-core`, `rune-render-fx`, `rune-runtime`, `rune-runtime-a11y`, `rune-runtime-paint`, `rune-shape`, `rune-shell`, `rune-speech`, `rune-spell`, `rune-staging`, `rune-text`, `rune-text-fonts`, `rune-text-raster`, `rune-text-types`, `rune-transfer`, `rune-unicode`, `rune-vector`, `rune-webp`, `rune-wgsl`, `rune-wgsl-gpu`, `rune-win-com`, `rune-window`: Copyright (c) 2026 Anomaly
+- `procwatch`, `rune`, `rune-a11y`, `rune-alloc`, `rune-brotli`, `rune-codecs`, `rune-core`, `rune-cpu-boot`, `rune-deflate`, `rune-devtools`, `rune-edit`, `rune-el`, `rune-font`, `rune-gpu`, `rune-highlights`, `rune-host`, `rune-image`, `rune-jpeg`, `rune-json`, `rune-justify`, `rune-layout`, `rune-media-av`, `rune-media-surface`, `rune-motion`, `rune-paint`, `rune-present`, `rune-preview`, `rune-render-core`, `rune-render-fx`, `rune-runtime`, `rune-runtime-a11y`, `rune-runtime-paint`, `rune-shape`, `rune-shell`, `rune-speech`, `rune-spell`, `rune-staging`, `rune-svg`, `rune-text`, `rune-text-fonts`, `rune-text-raster`, `rune-text-types`, `rune-transfer`, `rune-unicode`, `rune-vector`, `rune-webp`, `rune-wgsl`, `rune-wgsl-gpu`, `rune-win-com`, `rune-win32`, `rune-window`: Copyright (c) 2026 Anomaly
 - `prosemirror-commands`, `prosemirror-dropcursor`, `prosemirror-gapcursor`, `prosemirror-history`, `prosemirror-keymap`, `prosemirror-model`, `prosemirror-schema-list`, `prosemirror-state`, `prosemirror-transform`, `prosemirror-view`: Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others
 - `prosemirror-tables`: Copyright (C) 2015-2016 by Marijn Haverbeke \<marijnh@gmail.com\> and others
 - `pulldown-cmark`, `pulldown-cmark-escape`: Copyright 2015 Google Inc. All rights reserved.
@@ -482,7 +489,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #### `aws-lc-sys`
 
-```text
+````text
 AWS Libcrypto (AWS-LC)
 
 AWS-LC is a fork of BoringSSL, which is itself a fork of OpenSSL.
@@ -799,7 +806,7 @@ MIT No Attribution (MIT-0)
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
+````
 
 #### `d3-dispatch`, `d3-force`, `d3-quadtree`, `d3-timer`
 
@@ -1495,6 +1502,51 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+#### `rune`
+
+````text
+3. Chromium Windows Cursor Bitmaps (`crates/rune/src/input/cursor/*.png`)
+
+18 PNG cursor images derived from Chromium's Windows cursor resources (`ui/resources/cursors/*.cur` in `https://chromium.googlesource.com/chromium/src`, declared in `ui/resources/ui_unscaled_resources.grd`). Each 32×32 1-bit `.cur` bitmap was converted to a 64×64 RGBA PNG by doubling each pixel (2× nearest-neighbor) while preserving its original hot spot in `crates/rune/src/input/cursor.rs`:
+
+- **`Cursor::Cell` (Windows)** — `cell.png` from `ui/resources/cursors/cell.cur`, hot spot `[7, 7]` (added in #582)
+- **Middle-click autoscroll pan cursors (Windows and Linux, `crates/rune/src/runtime/input/autoscroll.rs`)** — 11 files (`pan_east.png`, `pan_west.png`, `pan_north.png`, `pan_south.png`, `pan_north_east.png`, `pan_north_west.png`, `pan_south_east.png`, `pan_south_west.png`, `pan_middle.png`, `pan_middle_horizontal.png`, `pan_middle_vertical.png`) from `ui/resources/cursors/pan_*.cur`, hot spot `[16, 16]` (added in #874)
+- **`Cursor::Grab`, `Cursor::Grabbing`, `Cursor::ZoomIn`, `Cursor::ZoomOut` (Windows)** — `grab.png` (`hand_grab.cur`, hot spot `[13, 13]`), `grabbing.png` (`hand_grabbing.cur`, hot spot `[13, 13]`), `zoom_in.png` (`zoom_in.cur`, hot spot `[6, 6]`), `zoom_out.png` (`zoom_out.cur`, hot spot `[6, 6]`) (added in #2123)
+- **`Cursor::Alias`, `Cursor::Copy` (Windows)** — `alias.png` (`aliasb.cur`, hot spot `[7, 4]`), `copy.png` (`copy.cur`, hot spot `[7, 4]`) (added in #2379)
+
+`ui/resources/cursors/` carries no separate license file; these resources are covered by Chromium's root `LICENSE` (**BSD 3-Clause License**):
+
+```text
+Copyright 2015 The Chromium Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+````
+
 #### `rune-a11y`
 
 ```text
@@ -1560,6 +1612,43 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+#### `rune-win32`
+
+````text
+4. Minimal Win32 FFI Bindings (`crates/rune-win32/`)
+
+Win32 FFI declarations, struct/union layouts, constants, `core` primitives, and the internal `raw-dylib` import macro under `crates/rune-win32/` are derived from Microsoft's `windows-rs` workspace (`https://github.com/microsoft/windows-rs`):
+
+- **`windows-sys` `0.61.2`** — **MIT License** (dual-licensed `MIT OR Apache-2.0`; used under MIT)
+- **`windows-link` `0.2.1`** — **MIT License** (dual-licensed `MIT OR Apache-2.0`; used under MIT)
+
+The verbatim upstream notice is shipped in `crates/rune-win32/LICENSE-MIT`:
+
+```text
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE
+```
+````
 
 #### `rustls-webpki`
 

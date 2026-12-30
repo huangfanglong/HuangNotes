@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
@@ -104,6 +104,19 @@ function texts(dir, deep, level = 0) {
   return [...here, ...inside];
 }
 
+/**
+ * What the list at the top of a repository says of parts by others that are in one of its
+ * libraries. A section names the folder it is about, so those of libraries that aren't in the
+ * programs are left out. One that names none could be about any of them.
+ */
+function sections(file, dir) {
+  const all = read(file).split(/^## /m).slice(1).map((text) => text.replace(/\n+---\s*$/, '').trim());
+  return all.filter((text) => {
+    const [head] = text.split('\n');
+    return !head.includes('crates/') || head.includes(`crates/${basename(dir)}/`);
+  });
+}
+
 const read = (file) => readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n').trim();
 const plain = (text) => text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
 const GRANT = /permission is hereby granted,? free of charge/i;
@@ -131,9 +144,11 @@ const add = (map, key, name) => map.set(key, (map.get(key) ?? new Set()).add(nam
 function note({ name, license, dir, deep }, all) {
   const ids = chosen(license, name);
   let found = texts(dir, deep);
-  // The libraries of one repository can share the text at its top.
-  for (let up = dir; !found.some(({ level }) => !level) && /[\\/]checkouts[\\/]/.test(up); up = dirname(up)) {
+  // The libraries of one repository share the texts at its top, also those that have some of their own.
+  for (let up = dirname(dir); /[\\/]checkouts[\\/]/.test(up); up = dirname(up)) {
     if (existsSync(join(up, 'LICENSE'))) found = [...found, { file: join(up, 'LICENSE'), level: 0 }];
+    const parts = join(up, 'THIRD_PARTY_NOTICES.md');
+    if (existsSync(parts)) for (const text of sections(parts, dir)) add(others, text, name);
   }
   if (SAME_AS[name]) found = texts(all.find((each) => each.name === SAME_AS[name]).dir);
   // Some can also be had under the GPL, which isn't chosen.
@@ -148,9 +163,10 @@ function note({ name, license, dir, deep }, all) {
   let open = ids.filter((id) => id !== 'Apache-2.0' && id !== 'MIT' && id !== '0BSD' && id !== 'CC0-1.0');
   if (ids.includes('Apache-2.0')) apache.add(name);
   if (ids.includes('MIT')) {
-    const own = top.map(({ text }) => holders(text)).find((who) => who !== null) ?? MISSING.find(([which]) => which.test(name))?.[1];
-    if (own !== undefined) add(byHolder, own || `The authors of ${name}`, name);
-    else open = [...open, 'MIT'];
+    const own = top.map(({ text }) => holders(text)).filter((who) => who !== null);
+    if (!own.length) own.push(...MISSING.filter(([which]) => which.test(name)).map(([, who]) => who));
+    for (const who of own) add(byHolder, who || `The authors of ${name}`, name);
+    if (!own.length) open = [...open, 'MIT'];
   }
   const isSpecial = ({ text }) => holders(text) === null && !isApache(text) && !isFont(text);
   const special = top.filter(isSpecial);
@@ -159,7 +175,7 @@ function note({ name, license, dir, deep }, all) {
   if (open.length && !read_.some(isSpecial)) throw new Error(`${name} is under ${license}, but its text wasn't found in ${dir}.`);
   if (open.length) for (const { text } of special) add(others, text, name);
   // A notice has to be passed on whatever the license is.
-  else for (const { text, file } of special) if (/^notice/i.test(file)) add(others, text, name);
+  else for (const { text, file } of special) if (/^(notice|third.party)/i.test(file)) add(others, text, name);
   for (const { text, file, level } of read_) {
     if (!level || isApache(text) || isFont(text)) continue;
     const who = holders(text);
@@ -169,7 +185,8 @@ function note({ name, license, dir, deep }, all) {
 }
 
 const names = (set) => [...set].sort((a, b) => a.localeCompare(b)).map((name) => `\`${name}\``).join(', ');
-const block = (text) => `\`\`\`text\n${text}\n\`\`\``;
+/** A text that has blocks itself needs a longer mark around it, or the first of them would end it. */
+const block = (text, mark = text.includes('```') ? '````' : '```') => `${mark}text\n${text}\n${mark}`;
 const sorted = (map) => [...map].sort(([, a], [, b]) => [...a].sort()[0].localeCompare([...b].sort()[0]));
 
 // The fonts that the app has itself are named by hand.
