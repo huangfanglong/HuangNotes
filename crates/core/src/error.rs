@@ -19,6 +19,8 @@ pub enum Error {
     File(#[from] std::io::Error),
     #[error("Part of the library couldn't be read. {0}")]
     Damaged(String),
+    #[error("Sync was stopped.")]
+    Stopped,
     #[error(transparent)]
     Format(#[from] huangnotes_doc::FormatError),
     #[error(transparent)]
@@ -37,6 +39,7 @@ impl Error {
             Error::Invalid(_) | Error::Format(_) => "invalid",
             Error::Database(_) | Error::Damaged(_) => "library",
             Error::File(_) => "file",
+            Error::Stopped => "stopped",
             Error::Remote(RemoteError::Offline(_)) => "offline",
             Error::Remote(RemoteError::Wait(_)) => "wait",
             Error::Remote(RemoteError::SignedOut(_)) => "signed-out",

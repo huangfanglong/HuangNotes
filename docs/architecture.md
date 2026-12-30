@@ -178,6 +178,17 @@ for ten minutes. Nothing goes that still has a place in the tree. What is delete
 this way keeps the stamp of when it was thrown away, so that a device where it was
 taken out of the trash later can tell and keeps it too.
 
+**A sync that ends in the middle.** The connection can break between two packs,
+somebody pauses the sync, or the app is closed. The tree is repaired only when all
+packs are there, because a note whose place comes with a later one would get another
+place at the top level. So the notes to look at are written down together with each
+pack (`unsettled:` in `kv`, `crates/core/src/sync/tree.rs`). A pause waits for the
+rest if that is less than a megabyte. With half of the packs a note may be missing
+from the tree or be inside itself, and whatever walks through the tree has to expect
+that. It may also be there without what it holds (`Note.content` is null). The
+interface says so instead of showing an empty page, since what somebody wrote there
+would take the place of the text.
+
 Merging needs no server and gives the same result in any order:
 
 - Titles, single properties, places in the tree and shared settings carry a hybrid
@@ -194,13 +205,13 @@ Merging needs no server and gives the same result in any order:
   the trash names the places it was known to have. If it has another, someone
   moved it out of the folder that was thrown away, and it stays.
 
-`crates/core/src/sync/tests.rs` runs two and three devices through random edits
-and checks that they agree, that no line is lost and that another device which
-comes later changes nothing. `tests/clear.rs` lets them delete for good, take
-notes out of the trash and clear as well, over a folder whose files arrive in
-any order. It checks that what was taken out in time is still there, that a new
-device finds everything, and that nothing else is left. `SEEDS=1-50` runs more
-of these histories.
+`crates/core/src/sync/tests.rs` runs two and three devices through random edits and
+checks that they agree, that no line is lost and that another device which comes later
+changes nothing. Many of the syncs end in the middle. `tests/clear.rs` lets them
+delete for good, take notes out of the trash and clear as well, over a folder whose
+files arrive in any order. It checks that what was taken out in time is still there,
+that a new device finds everything, and that nothing else is left. `SEEDS=1-50` runs
+more of these histories.
 
 The library key is random. A header on the remote holds it, locked with the sync
 passphrase. Object names and file hashes are keyed, so a remote sees sizes and

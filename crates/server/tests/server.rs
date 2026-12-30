@@ -148,7 +148,7 @@ async fn desktop_apps_sync_through_the_hub() {
     let server = start().await;
     let token = server.accounts.add_device("Laptop").unwrap();
     let remote = HttpRemote::new(&server.url, &token).unwrap();
-    let report = |_: sync::Progress| {};
+    let report = |_: sync::Progress| true;
     let options = sync::SyncOptions { fetch_up_to: u64::MAX };
     let open = |dir: &tempfile::TempDir| {
         Library::open(&Options { dir: dir.path().join("library"), device_file: dir.path().join("device.json") })

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use huangnotes_doc::text::plain;
 use huangnotes_remote::MemoryRemote;
@@ -34,16 +35,43 @@ impl<R: Remote + Clone> Device<R> {
     }
 
     async fn sync(&self) -> Outcome {
-        let outcome = sync(&self.lib, self.id, &self.remote, &self.vault, ALL, &|_| {}).await.unwrap();
+        let outcome = sync(&self.lib, self.id, &self.remote, &self.vault, ALL, &|_| true).await.unwrap();
         let unreadable: i64 =
             self.read().unwrap().query_row("SELECT COUNT(*) FROM objects WHERE done = 3", [], |r| r.get(0)).unwrap();
         assert_eq!(unreadable, 0, "a pack was skipped");
         outcome
     }
 
+    /// A sync that somebody pauses after some steps. `false` if it was done before.
+    async fn pause_after(&self, steps: usize) -> bool {
+        let seen = AtomicUsize::new(0);
+        let go_on = |_| seen.fetch_add(1, Ordering::SeqCst) + 1 < steps;
+        match sync(&self.lib, self.id, &self.remote, &self.vault, ALL, &go_on).await {
+            Ok(_) => false,
+            Err(Error::Stopped) => true,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
     fn write(&self, id: &str, paragraphs: &[&str]) {
         let base = self.note(id).unwrap().hash;
         self.save(id, doc(paragraphs), base.as_deref(), Some("2026-12-24")).unwrap();
+    }
+
+    /// All notes in the tree, each with the one it is in. After half of a sync one can be
+    /// inside itself.
+    fn places(&self) -> Vec<(String, String)> {
+        let (mut out, mut seen) = (Vec::new(), HashSet::new());
+        let mut stack = vec![ROOT.to_owned()];
+        while let Some(parent) = stack.pop() {
+            if seen.insert(parent.clone()) {
+                for row in self.children(&parent).unwrap() {
+                    out.push((row.id.clone(), parent.clone()));
+                    stack.push(row.id);
+                }
+            }
+        }
+        out
     }
 
     /// Everything a user could see, in a form that two devices can compare.
@@ -64,6 +92,30 @@ impl<R: Remote + Clone> Device<R> {
             out.insert(format!("trash {}", trashed.id), trashed.title);
         }
         out
+    }
+}
+
+impl Device {
+    /// A sync that loses the connection after some steps. `false` if it was done before.
+    async fn lose_after(&self, steps: usize) -> bool {
+        let seen = AtomicUsize::new(0);
+        let lose = |_| {
+            self.remote.set_offline(seen.fetch_add(1, Ordering::SeqCst) + 1 >= steps);
+            true
+        };
+        let ended = sync(&self.lib, self.id, &self.remote, &self.vault, ALL, &lose).await;
+        self.remote.set_offline(false);
+        match ended {
+            Ok(_) => false,
+            Err(Error::Remote(RemoteError::Offline(_))) => true,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// Closes the app and starts it again.
+    fn restart(self) -> Self {
+        let Self { lib, remote, id, vault } = self;
+        Self { lib: lib.reopen(), remote, id, vault }
     }
 }
 
@@ -194,7 +246,7 @@ fn session<R: Remote + Clone>(device: &Device<R>) -> Session<'_> {
         id: device.id,
         remote: &device.remote,
         vault: device.vault.clone(),
-        report: &|_| {},
+        report: &|_| true,
     }
 }
 
@@ -278,6 +330,82 @@ async fn notes_moved_into_each_other_stay_reachable() {
     b.move_note(&y, ROOT, &x, &Place::Last).unwrap();
     settle(&[&a, &b]).await;
     assert_eq!(a.view().len(), 2);
+}
+
+/// What the first device did reaches the second in several packs. Both moved a note into the
+/// other's, and the first wrote a scene in a folder that the second has deleted.
+async fn changed_apart() -> (Device, Device) {
+    let (a, b) = pair().await;
+    let (x, y, folder) = (a.add(ROOT, "X"), a.add(ROOT, "Y"), a.add(ROOT, "Folder"));
+    settle(&[&a, &b]).await;
+    a.move_note(&x, ROOT, &y, &Place::Last).unwrap();
+    a.add_text(&folder, "Scene", &["Not lost."]);
+    a.sync().await;
+    for n in 0..6 {
+        a.write(&y, &[&format!("Line {n}.")]);
+        a.sync().await;
+    }
+    b.move_note(&y, ROOT, &x, &Place::Last).unwrap();
+    b.remove(&folder, ROOT).unwrap();
+    (a, b)
+}
+
+fn top(device: &Device) -> Vec<String> {
+    let mut titles = device.titles(ROOT);
+    titles.sort();
+    titles
+}
+
+#[tokio::test]
+async fn a_sync_that_ends_in_the_middle_leaves_no_note_without_a_place() {
+    let (a, b) = changed_apart().await;
+    assert!(b.lose_after(1).await);
+    assert!(b.titles(ROOT).is_empty(), "nothing had to be put right yet");
+    // It goes on by itself, and also after the app was closed.
+    let b = b.restart();
+    b.sync().await;
+    assert_eq!(top(&b), ["Scene", "Y"]);
+    settle(&[&a, &b]).await;
+    assert_same(&a.view(), &b.view(), "after a lost connection");
+
+    // Somebody who pauses it sees all notes meanwhile.
+    let (a, b) = changed_apart().await;
+    assert!(b.pause_after(1).await);
+    assert_eq!(top(&b), ["Scene", "Y"]);
+    settle(&[&a, &b]).await;
+    assert_same(&a.view(), &b.view(), "after a pause");
+
+    // Unless there is a lot to come. That can't be waited for.
+    let (a, b) = changed_apart().await;
+    let mut random = dice(7);
+    let long: String = (0..60_000).map(|_| char::from(b'!' + random(90) as u8)).collect();
+    a.add_text(ROOT, "Long", &[&long]);
+    a.sync().await;
+    assert!(b.pause_after(1).await);
+    assert!(b.titles(ROOT).iter().all(|title| title != "Long"));
+    b.sync().await;
+    assert_eq!(top(&b), ["Long", "Scene", "Y"]);
+
+    // Disconnected there, nothing more comes that could put it right.
+    let (_, b) = changed_apart().await;
+    assert!(b.lose_after(1).await);
+    b.forget_remote(b.id).unwrap();
+    assert_eq!(top(&b), ["Scene", "Y"]);
+}
+
+#[tokio::test]
+async fn a_loop_left_by_an_older_version_is_cut() {
+    let (a, b) = changed_apart().await;
+    assert!(b.lose_after(1).await);
+    b.maintain(|db| Ok(db.execute("DELETE FROM kv WHERE key LIKE 'unsettled:%'", [])?)).unwrap();
+    // Nothing of the loop is in what arrives now, only a note below it.
+    let y = &a.children(ROOT).unwrap()[0].id;
+    a.add(&a.children(y).unwrap()[0].id, "Below");
+    a.sync().await;
+    assert_eq!(b.sync().await.recovered.len(), 1);
+    settle(&[&a, &b]).await;
+    assert_same(&a.view(), &b.view(), "after a loop from before");
+    assert!(b.view().values().any(|note| note.starts_with("Below")));
 }
 
 #[tokio::test]
@@ -375,7 +503,7 @@ async fn an_interrupted_sync_continues() {
     let (a, b) = pair().await;
     let id = a.add_text(ROOT, "One", &["Text."]);
     a.remote.set_offline(true);
-    let failed = sync(&a.lib, a.id, &a.remote, &a.vault, ALL, &|_| {}).await;
+    let failed = sync(&a.lib, a.id, &a.remote, &a.vault, ALL, &|_| true).await;
     assert!(matches!(failed, Err(Error::Remote(RemoteError::Offline(_)))));
     assert!(a.remotes().unwrap()[0].waiting > 0);
     a.remote.set_offline(false);
@@ -414,12 +542,12 @@ async fn an_emptied_place_is_noticed_and_can_be_filled_again() {
     let id = a.add_text(ROOT, "One", &["Text."]);
     a.sync().await;
     let empty = Recreated(MemoryRemote::new());
-    let failed = sync(&a.lib, a.id, &empty, &a.vault, ALL, &|_| {}).await;
+    let failed = sync(&a.lib, a.id, &empty, &a.vault, ALL, &|_| true).await;
     assert!(matches!(failed, Err(Error::Invalid(_))), "{failed:?}");
 
     a.forget_remote(a.id).unwrap();
     let (again, vault) = attach(&a.lib, &empty, "memory", &json!({}), PASSPHRASE, true).await.unwrap();
-    sync(&a.lib, again, &empty, &vault, ALL, &|_| {}).await.unwrap();
+    sync(&a.lib, again, &empty, &vault, ALL, &|_| true).await.unwrap();
     let c = Device::connect(library(), &empty.0, false).await;
     c.sync().await;
     assert_eq!(c.text(&id), "Text.");
@@ -437,7 +565,7 @@ async fn large_files_travel_in_parts() {
     a.sync().await;
     let b = Device::connect(library(), &remote, false).await;
     let small = SyncOptions { fetch_up_to: 1000 };
-    sync(&b.lib, b.id, &b.remote, &b.vault, small, &|_| {}).await.unwrap();
+    sync(&b.lib, b.id, &b.remote, &b.vault, small, &|_| true).await.unwrap();
     assert!(!b.file(&file.hash).unwrap().unwrap().here);
     assert!(fetch_file(&b.lib, b.id, &b.remote, &b.vault, &file.hash).await.unwrap());
     assert_eq!(b.open_file(&file.hash).unwrap().read_all().unwrap(), bytes);
@@ -566,8 +694,8 @@ async fn any_mix_of_edits_on_two_devices_keeps_every_line_in_the_text() {
     edit_apart(2, seeds("1-6")).await;
 }
 
-/// Devices do random things, offline for random stretches. In the end all of
-/// them must show the same library, and no sentence may be lost.
+/// Devices do random things, offline for random stretches, and half of their syncs end in
+/// the middle. In the end all of them must show the same library, and no sentence may be lost.
 async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
     for seed in seeds {
         let mut random = dice(seed);
@@ -580,17 +708,7 @@ async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
         let mut written = Vec::new();
         for step in 0..160 {
             let device = &devices[random(count)];
-            let notes: Vec<(String, String)> = {
-                let mut out = Vec::new();
-                let mut stack = vec![ROOT.to_owned()];
-                while let Some(parent) = stack.pop() {
-                    for row in device.children(&parent).unwrap() {
-                        out.push((row.id.clone(), parent.clone()));
-                        stack.push(row.id);
-                    }
-                }
-                out
-            };
+            let notes = device.places();
             let pick = |random: &mut dyn FnMut(usize) -> usize| notes.get(random(notes.len().max(1))).cloned();
             match random(10) {
                 0 | 1 => {
@@ -600,7 +718,10 @@ async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
                     written.push(line);
                 }
                 2..=4 => {
-                    if let Some((id, _)) = pick(&mut random) {
+                    // Nobody can write into a note whose text hasn't arrived yet.
+                    if let Some((id, _)) = pick(&mut random)
+                        && device.note(&id).unwrap().content.is_some()
+                    {
                         let line = format!("line {seed}.{step}.");
                         let text = device.text(&id);
                         let mut lines: Vec<&str> = text.lines().collect();
@@ -625,6 +746,14 @@ async fn edit_apart(count: usize, seeds: std::ops::RangeInclusive<u64>) {
                     if let Some((id, parent)) = pick(&mut random) {
                         device.remove(&id, &parent).unwrap();
                     }
+                }
+                8 => {
+                    let steps = 1 + random(6);
+                    if random(2) == 0 {
+                        device.lose_after(steps).await
+                    } else {
+                        device.pause_after(steps).await
+                    };
                 }
                 _ => {
                     device.sync().await;

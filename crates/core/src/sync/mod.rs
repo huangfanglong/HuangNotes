@@ -108,6 +108,8 @@ const FORMAT: u32 = 1;
 const PACK_BYTES: usize = 3 << 20;
 const PACK_RECORDS: usize = 4000;
 const PART: usize = 16 << 20;
+/// A pause waits for so many bytes that are still to be received.
+const LITTLE: u64 = if cfg!(test) { 16 << 10 } else { 1 << 20 };
 /// A remote that only tells what is new is asked for everything this often.
 const LIST_ALL: i64 = 7 * 86_400_000;
 
@@ -119,7 +121,8 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + '
     tokio::task::spawn_blocking(work).await.map_err(|e| Error::Damaged(format!("A background task stopped ({e}).")))?
 }
 
-type Report<'a> = &'a (dyn Fn(Progress) + Send + Sync);
+/// Hears how far a sync is, and says whether it is to go on.
+type Report<'a> = &'a (dyn Fn(Progress) -> bool + Send + Sync);
 
 /// One library talking to one remote.
 struct Session<'a> {
@@ -130,7 +133,8 @@ struct Session<'a> {
     report: Report<'a>,
 }
 
-/// Receives everything new, then sends everything that waits.
+/// Receives everything new, then sends everything that waits. When `report` stops it, the next one
+/// goes on from there, as after a broken connection.
 pub async fn sync(
     lib: &Library,
     id: i64,
@@ -207,12 +211,16 @@ pub async fn underway(lib: &Library, id: i64, remote: &dyn Remote) -> Result<Opt
 
 /// Fetches one file now. `false` if the remote doesn't have it (yet).
 pub async fn fetch_file(lib: &Library, id: i64, remote: &dyn Remote, vault: &Vault, hash: &str) -> Result<bool> {
-    let session = Session { lib: lib.clone(), id, remote, vault: vault.clone(), report: &|_| {} };
+    let session = Session { lib: lib.clone(), id, remote, vault: vault.clone(), report: &|_| true };
     session.discover().await?;
     session.fetch(hash).await
 }
 
 impl Session<'_> {
+    fn tell(&self, step: Step, done: u32, total: u32) -> Result<()> {
+        if (self.report)(Progress { step, done, total }) { Ok(()) } else { Err(Error::Stopped) }
+    }
+
     /// Learns which objects the remote has.
     async fn discover(&self) -> Result<()> {
         let (lib, id) = (self.lib.clone(), self.id);
@@ -339,13 +347,14 @@ impl Session<'_> {
     }
 
     async fn receive(&self, out: &mut Outcome) -> Result<()> {
-        let mut check = BTreeSet::new();
+        let mut paused = Ok(());
         // A pack may vanish between listing and reading because another device
         // wrote it anew. The next listing then shows what took its place.
         for _ in 0..3 {
             self.discover().await?;
             let packs = self.todo().await?;
             let total = packs.len() as u32;
+            let mut left: u64 = packs.iter().map(|pack| pack.size).sum();
             let mut missing = false;
             let mut rivals = Vec::new();
             let mut bodies = stream::iter(packs)
@@ -360,10 +369,10 @@ impl Session<'_> {
                 .buffered(4);
             let mut done = 0;
             while let Some((object, body)) = bodies.try_next().await? {
+                left = left.saturating_sub(object.size);
                 match body {
                     Some(body) => {
                         let applied = self.apply(object, body, out).await?;
-                        check.extend(applied.check);
                         out.conflicts.extend(applied.conflicts);
                         out.rescued.extend(applied.rescued);
                         rivals.extend(applied.rivals);
@@ -374,23 +383,32 @@ impl Session<'_> {
                     }
                 }
                 done += 1;
-                (self.report)(Progress { step: Step::Receiving, done, total });
+                // With half of it, notes can be missing from the tree. A pause waits for the
+                // rest, unless that is a lot.
+                let told = self.tell(Step::Receiving, done, total);
+                if left > LITTLE {
+                    told?;
+                } else if paused.is_ok() {
+                    paused = told;
+                }
             }
             let applied = self.settle_rivals(rivals).await?;
-            check.extend(applied.check);
             out.conflicts.extend(applied.conflicts);
             if !missing {
                 break;
             }
         }
-        if !check.is_empty() {
-            let lib = self.lib.clone();
-            out.recovered = blocking(move || lib.write(|w| w.settle_tree(&check))).await?;
-            out.recovered.retain(|id| !out.rescued.contains(id));
-        }
+        let (lib, id) = (self.lib.clone(), self.id);
+        out.recovered = blocking(move || {
+            // Also what a sync has left that ended in the middle.
+            let settled = tree::is_settled(&*lib.read()?, id)?;
+            if settled { Ok(Vec::new()) } else { lib.write(|w| w.settle(id)) }
+        })
+        .await?;
+        out.recovered.retain(|id| !out.rescued.contains(id));
         out.conflicts.sort();
         out.conflicts.dedup();
-        Ok(())
+        paused
     }
 
     /// Brings texts together that were changed apart. Only now is it clear which of
@@ -409,6 +427,7 @@ impl Session<'_> {
                     if let Some((entity, key, worth)) = w.apply(record, &mut applied)? {
                         w.hold(id, *pack, entity, &key, record.1.len(), worth)?;
                     }
+                    w.settle_later(id, &applied.check)?;
                     w.check_text(*pack, now_ms() + records::LATER)
                 });
                 match done {
@@ -473,6 +492,7 @@ impl Session<'_> {
                     // Should this end before they are settled, it is read again.
                     w.tx.execute("UPDATE objects SET done = 0 WHERE id = ?", [from])?;
                 }
+                w.settle_later(id, &applied.check)?;
                 w.check_text(from, now_ms() + records::LATER)?;
                 Ok((applied, pack.records.len() as u32))
             })
@@ -524,7 +544,7 @@ impl Session<'_> {
                 })
             })
             .await?;
-            (self.report)(Progress { step: Step::Sending, done, total: total.max(done) });
+            self.tell(Step::Sending, done, total.max(done))?;
         }
     }
 
@@ -564,20 +584,21 @@ impl Session<'_> {
         .await?;
         let total = waiting.len() as u32;
         for (i, file) in waiting.into_iter().enumerate() {
-            (self.report)(Progress { step: Step::SendingFiles, done: i as u32, total });
-            self.send_file(&file).await?;
+            self.send_file(&file, i as u32, total).await?;
             out.files += 1;
         }
         Ok(())
     }
 
-    async fn send_file(&self, file: &FileInfo) -> Result<()> {
+    /// Sends one of so many files.
+    async fn send_file(&self, file: &FileInfo, nth: u32, total: u32) -> Result<()> {
         let path = self.lib.stored_file(file);
         let len = tokio::fs::metadata(&path).await?.len();
         let size = self.part_size() as u64;
         let count = len.div_ceil(size).max(1);
         let base = clear::base(&self.vault, &file.hash, file.sealed);
         for part in 0..count {
+            self.tell(Step::SendingFiles, nth, total)?;
             let name = format!("{base}-{part:05}-{count:05}");
             let (lib, id, known) = (self.lib.clone(), self.id, name.clone());
             // Sent before the connection broke, or by another device.
@@ -629,7 +650,7 @@ impl Session<'_> {
         .await?;
         let total = wanted.len() as u32;
         for (i, hash) in wanted.iter().enumerate() {
-            (self.report)(Progress { step: Step::ReceivingFiles, done: i as u32, total });
+            self.tell(Step::ReceivingFiles, i as u32, total)?;
             if self.fetch(hash).await? {
                 out.files += 1;
             }
@@ -693,7 +714,7 @@ impl Session<'_> {
                 Ok(hasher)
             })
             .await?;
-            (self.report)(Progress { step: Step::ReceivingFiles, done: i as u32 + 1, total: parts.len() as u32 });
+            self.tell(Step::ReceivingFiles, i as u32 + 1, parts.len() as u32)?;
         }
         if !sealed && hasher.finalize().to_hex().as_str() != hash {
             return Err(Error::Damaged("A synced file arrived incomplete.".into()));
@@ -871,6 +892,8 @@ impl Library {
     /// Stops syncing with a remote. What is stored there stays.
     pub fn forget_remote(&self, id: i64) -> Result<()> {
         self.write(|w| {
+            // Should it have ended in the middle, the rest doesn't come any more.
+            w.settle(id)?;
             w.tx.execute("DELETE FROM pack_items WHERE pack IN (SELECT id FROM objects WHERE remote = ?)", [id])?;
             for table in ["dirty", "objects", "sent_files", "underway"] {
                 w.tx.execute(&format!("DELETE FROM {table} WHERE remote = ?"), [id])?;

@@ -68,7 +68,9 @@ struct Worker {
     id: i64,
     kind: String,
     config: Mutex<Value>,
+    /// What it does now, or why it can't. Whether the user wants it to rest is another matter.
     state: Mutex<(State, Option<String>, Option<Progress>)>,
+    paused: AtomicBool,
     remote: AsyncMutex<Option<Arc<dyn Remote>>>,
     telegram: Mutex<Option<TelegramClient>>,
     limits: Mutex<Option<Limits>>,
@@ -184,12 +186,12 @@ impl SyncManager {
     }
 
     fn spawn(self: &Arc<Self>, info: RemoteInfo, remote: Option<Arc<dyn Remote>>, telegram: Option<TelegramClient>) {
-        let state = if info.paused { State::Paused } else { State::Idle };
         let worker = Arc::new(Worker {
             id: info.id,
             kind: info.kind,
             config: Mutex::new(info.config),
-            state: Mutex::new((state, None, None)),
+            state: Mutex::new((State::Idle, None, None)),
+            paused: AtomicBool::new(info.paused),
             remote: AsyncMutex::new(remote),
             telegram: Mutex::new(telegram),
             limits: Mutex::new(None),
@@ -234,7 +236,7 @@ impl SyncManager {
     async fn run(self: Arc<Self>, worker: Arc<Worker>) {
         let mut failures = 0u32;
         while !worker.stopped.load(Ordering::Relaxed) {
-            if worker.state.lock().0 == State::Paused {
+            if worker.paused.load(Ordering::Relaxed) {
                 *worker.reach.lock() = Reach::default();
                 worker.finished.notify_waiters();
                 worker.nudge.notified().await;
@@ -265,6 +267,11 @@ impl SyncManager {
                     }
                     None
                 }
+                // It was to rest, perhaps only for a moment. It goes on where it was.
+                Err(e) if e.code == "stopped" => {
+                    self.set_state(&worker, State::Idle, None);
+                    continue;
+                }
                 Err(e) => {
                     failures += 1;
                     *worker.reach.lock() = Reach::default();
@@ -289,7 +296,8 @@ impl SyncManager {
         let limits =
             worker.limits.lock().unwrap_or(Limits { max_object: 0, push_interval: 30, poll_interval: 60, settle: 0 });
         loop {
-            if worker.now.load(Ordering::Relaxed) || worker.stopped.load(Ordering::Relaxed) {
+            let flags = [&worker.now, &worker.stopped, &worker.paused];
+            if flags.iter().any(|flag| flag.load(Ordering::Relaxed)) {
                 return;
             }
             let due = match pause {
@@ -315,9 +323,6 @@ impl SyncManager {
                 _ = sleep_until(due) => {}
                 _ = tokio::time::sleep(gap), if underway => self.look(worker).await,
                 _ = worker.nudge.notified() => {}
-            }
-            if worker.state.lock().0 == State::Paused {
-                return;
             }
         }
     }
@@ -349,6 +354,7 @@ impl SyncManager {
         let report = |progress: Progress| {
             worker.state.lock().2 = Some(progress);
             self.announce();
+            !worker.paused.load(Ordering::Relaxed) && !worker.stopped.load(Ordering::Relaxed)
         };
         let outcome = sync::sync(&self.lib, worker.id, &*remote, &vault, SyncOptions { fetch_up_to }, &report).await;
         self.keep_session(worker)?;
@@ -461,8 +467,9 @@ impl SyncManager {
         let apart = self.apart()?;
         let mut out = Vec::new();
         for info in self.lib.remotes()? {
-            let state = workers.get(&info.id).map(|w| w.state.lock().clone());
-            let uploading = workers.get(&info.id).and_then(|w| *w.underway.lock());
+            let worker = workers.get(&info.id);
+            let state = worker.filter(|w| !w.paused.load(Ordering::Relaxed)).map(|w| w.state.lock().clone());
+            let uploading = worker.and_then(|w| *w.underway.lock());
             let (state, message, progress) = state.unwrap_or((State::Paused, None, None));
             let name = info.config.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
             out.push(SyncStatus {
@@ -500,7 +507,7 @@ impl SyncManager {
     pub fn pause(&self, id: i64, paused: bool) -> Result<()> {
         self.lib.pause_remote(id, paused)?;
         if let Some(worker) = self.workers.lock().get(&id) {
-            worker.state.lock().0 = if paused { State::Paused } else { State::Idle };
+            worker.paused.store(paused, Ordering::Relaxed);
             worker.nudge.notify_one();
         }
         self.announce();
@@ -885,6 +892,97 @@ mod tests {
         let third = computer(dir.path(), "third", &second, "a passphrase of its own").await;
         until(&third, "chose to stay apart", |_, s| s.other.as_ref().is_some_and(|o| o.library.older && o.apart)).await;
         until(&laptop, "stays as it is", |app, _| app.lib.children(ROOT).unwrap().len() == 2).await;
+    }
+
+    /// A place in which nothing is stored before somebody allows it.
+    struct Slow {
+        inner: huangnotes_remote::MemoryRemote,
+        allowed: tokio::sync::Semaphore,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Remote for Slow {
+        fn limits(&self) -> Limits {
+            self.inner.limits()
+        }
+        async fn list(&self, cursor: Option<&str>) -> huangnotes_remote::Result<huangnotes_remote::Listing> {
+            self.inner.list(cursor).await
+        }
+        async fn put(&self, name: &str, body: Vec<u8>) -> huangnotes_remote::Result<huangnotes_remote::RemoteObject> {
+            if name.contains("-b-") {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                self.allowed.acquire().await.unwrap().forget();
+            }
+            self.inner.put(name, body).await
+        }
+        async fn get(&self, object: &huangnotes_remote::RemoteObject) -> huangnotes_remote::Result<Vec<u8>> {
+            self.inner.get(object).await
+        }
+        async fn delete(&self, objects: &[huangnotes_remote::RemoteObject]) -> huangnotes_remote::Result<()> {
+            self.inner.delete(objects).await
+        }
+    }
+
+    #[tokio::test]
+    async fn what_was_paused_stays_so_until_it_is_to_go_on() {
+        // While the last of its files is being stored, and while there are more.
+        for files in [1, 3] {
+            let dir = tempfile::tempdir().unwrap();
+            let setup = Setup {
+                library: Options { dir: dir.path().join("library"), device_file: dir.path().join("device.json") },
+                secrets: dir.path().join("secrets"),
+                host: Host::Server,
+                hub: None,
+            };
+            let app = App::open(setup).unwrap();
+            for n in 0..files {
+                let hash = app.lib.add_file("picture.gif", format!("GIF89a {n}").as_bytes()).unwrap().hash;
+                let id = app.lib.create(NewNote { parent: ROOT.into(), ..NewNote::default() }).unwrap();
+                app.lib.set_meta(&id, json!({ "cover": hash }).as_object().unwrap()).unwrap();
+            }
+            let slow = Arc::new(Slow {
+                inner: huangnotes_remote::MemoryRemote::new(),
+                allowed: tokio::sync::Semaphore::new(0),
+                asked: 0.into(),
+            });
+            *app.sync.draft.lock().await = Some(Draft {
+                kind: "folder".into(),
+                config: json!({}),
+                make: None,
+                secrets: Vec::new(),
+                remote: slow.clone(),
+                telegram: None,
+            });
+            app.sync.connect("a long passphrase", true).await.unwrap();
+            let status = || app.sync.status().unwrap().remove(0);
+            let stored = || slow.inner.names().iter().filter(|name| name.contains("-b-")).count();
+            let soon = async |done: &dyn Fn() -> bool| {
+                for _ in 0..400 {
+                    if done() {
+                        return true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                false
+            };
+            assert!(soon(&|| slow.asked.load(Ordering::SeqCst) == 1).await);
+            assert_eq!(status().state, State::Syncing);
+
+            app.sync.pause(status().id, true).unwrap();
+            assert_eq!(status().state, State::Paused);
+            slow.allowed.add_permits(100);
+            assert!(soon(&|| stored() == 1).await);
+            // Not even when somebody comes back to the window, or asks for it.
+            app.sync.set_active(false);
+            app.sync.set_active(true);
+            app.sync.sync_now();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!((status().state, stored(), app.lib.remotes().unwrap()[0].paused), (State::Paused, 1, true));
+
+            app.sync.pause(status().id, false).unwrap();
+            assert!(soon(&|| stored() == files && status().state == State::Idle).await, "{:?}", app.sync.status());
+        }
     }
 
     fn copy_all(from: &Path, to: &Path) {

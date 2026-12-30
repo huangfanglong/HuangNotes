@@ -1,19 +1,51 @@
 //! Repairs to the tree after changes from several devices came together.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::ROOT;
+use crate::db::set_kv;
 use crate::error::Result;
 use crate::library::{Place, Write};
 use crate::notes::{first_parent, is_live};
 
+/// Where notes are remembered whose place has to be checked once everything has arrived.
+fn unsettled(remote: i64) -> (String, String) {
+    (format!("unsettled:{remote}:"), format!("unsettled:{remote};"))
+}
+
+/// Whether nothing of what arrived from a remote is left to be checked.
+pub(super) fn is_settled(db: &Connection, remote: i64) -> Result<bool> {
+    let (begin, end) = unsettled(remote);
+    Ok(!db.prepare_cached("SELECT 1 FROM kv WHERE key > ? AND key < ?")?.exists([begin, end])?)
+}
+
 impl Write<'_> {
+    /// Remembers notes that arrived from a remote, for `settle`. They are written down together
+    /// with what arrived: the connection can break before the rest is there, somebody can pause
+    /// the sync, or the app is closed.
+    pub(super) fn settle_later(&self, remote: i64, notes: &BTreeSet<String>) -> Result<()> {
+        let (begin, _) = unsettled(remote);
+        notes.iter().try_for_each(|note| set_kv(&self.tx, &format!("{begin}{note}"), ""))
+    }
+
+    /// Checks the places of all notes that arrived from a remote since the last time. Before
+    /// everything has arrived it would see notes without a place whose place is still to come.
+    pub(super) fn settle(&self, remote: i64) -> Result<Vec<String>> {
+        let (begin, end) = unsettled(remote);
+        let notes = self
+            .tx
+            .prepare_cached("DELETE FROM kv WHERE key > ?1 AND key < ?2 RETURNING substr(key, length(?1) + 1)")?
+            .query_map([begin, end], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        self.settle_tree(&notes)
+    }
+
     /// Makes sure that every live note among those given, and every live note
     /// inside a trashed one, can be reached from the top. Notes are visited in
     /// a fixed order, so devices with the same state repair it the same way.
-    pub(super) fn settle_tree(&self, check: &BTreeSet<String>) -> Result<Vec<String>> {
+    fn settle_tree(&self, check: &BTreeSet<String>) -> Result<Vec<String>> {
         let mut todo = check.clone();
         for id in check {
             let row: Option<(bool, bool, Option<String>)> = self
@@ -87,9 +119,16 @@ impl Write<'_> {
 
     /// The highest note above one that can't be reached.
     fn top_of(&self, id: &str) -> Result<String> {
-        let mut at = id.to_owned();
+        let (mut at, mut passed) = (id.to_owned(), HashSet::new());
         while let Some(parent) = first_parent(&self.tx, &at)? {
-            at = parent;
+            if passed.insert(parent.clone()) {
+                at = parent;
+            } else {
+                // Notes above are inside each other, though none of them is to be checked: an
+                // older version left them so. Without this it would go round for ever.
+                self.cut_loops(&parent)?;
+                passed.clear();
+            }
         }
         Ok(at)
     }

@@ -566,7 +566,7 @@ async fn others_can_follow_to_the_other_library() {
         b.sync().await;
         while folder.carry(&mut random) {}
         assert_eq!(libraries_in(&folder).len(), 2, "what the third device has stored is still there");
-        let gone = sync(&c.lib, c.id, &c.remote, &c.vault, ALL, &|_| {}).await;
+        let gone = sync(&c.lib, c.id, &c.remote, &c.vault, ALL, &|_| true).await;
         assert_eq!(gone.is_err(), !known, "{gone:?}");
         assert_eq!(beside(&c), Some(true));
         bring_together(&mut c).await;
@@ -599,10 +599,10 @@ async fn a_library_takes_its_other_places_along() {
     let (second_id, vault) = attach(&lib, &second, "memory", &json!({}), PASSPHRASE, true).await.unwrap();
     let mut b = Device { lib, remote: folder.clone(), id: first_id, vault };
     b.sync().await;
-    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| {}).await.unwrap();
+    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| true).await.unwrap();
     bring_together(&mut b).await;
     b.sync().await;
-    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| {}).await.unwrap();
+    sync(&b.lib, second_id, &second, &b.vault, ALL, &|_| true).await.unwrap();
     // A new device finds everything there with the passphrase.
     let c = Device::connect(library(), &second, false).await;
     c.sync().await;
@@ -988,7 +988,7 @@ async fn words_in_a_locked_note_wait_for_the_password() {
     a.remove(&id, ROOT).unwrap();
     a.purge(&id).unwrap();
     a.sync().await;
-    let stopped = sync(&b.lib, b.id, &b.remote, &b.vault, ALL, &|_| {}).await;
+    let stopped = sync(&b.lib, b.id, &b.remote, &b.vault, ALL, &|_| true).await;
     assert!(matches!(&stopped, Err(Error::Invalid(why)) if why.contains("Unlock")), "{stopped:?}");
     b.unlock("a long password").unwrap();
     assert_eq!(b.sync().await.rescued.len(), 1);
@@ -1046,20 +1046,9 @@ async fn mix<R: Remote + Clone>(
     }
     for step in 0..260 {
         let device = &devices[random(3)];
-        let notes: Vec<String> = {
-            let mut out = Vec::new();
-            let mut stack = vec![ROOT.to_owned()];
-            while let Some(parent) = stack.pop() {
-                for row in device.children(&parent).unwrap() {
-                    // Its text may still be underway.
-                    if device.note(&row.id).unwrap().content.is_some() {
-                        out.push(row.id.clone());
-                    }
-                    stack.push(row.id);
-                }
-            }
-            out
-        };
+        // The text of a note may still be underway. Then nobody can write into it.
+        let here = |id: &String| device.note(id).unwrap().content.is_some();
+        let notes: Vec<String> = device.places().into_iter().map(|(id, _)| id).filter(here).collect();
         let pick = |random: &mut dyn FnMut(usize) -> usize| notes.get(random(notes.len().max(1))).cloned();
         match random(15) {
             0 | 1 => {
@@ -1110,6 +1099,9 @@ async fn mix<R: Remote + Clone>(
                 for _ in 0..random(30) {
                     carry(&mut random);
                 }
+            }
+            12 => {
+                device.pause_after(1 + random(8)).await;
             }
             _ => {
                 device.sync().await;
