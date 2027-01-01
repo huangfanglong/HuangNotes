@@ -60,8 +60,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - run: cargo build --workspace
-      - run: cargo test --workspace
+      # Goes on after a failure, so that one run shows all of them.
+      - run: cargo test --workspace --no-fail-fast
 
   version:
     name: Is there a new version?
