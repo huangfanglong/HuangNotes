@@ -17,16 +17,19 @@ are encrypted before they leave your computer.
 
 ## Getting started
 
-There is no installer yet, so you build the app yourself. Install
-[Rust](https://rustup.rs) and the Visual Studio Build Tools, then run this in the
-project's folder:
+Download `HuangNotes.exe` from the
+[latest release](https://github.com/huangfanglong/HuangNotes/releases/latest) and open it.
+It is a single file without an installer, which you can copy to other Windows PCs. The
+app hasn't been tried on macOS or Linux.
+
+To build it yourself, install [Rust](https://rustup.rs) and the Visual Studio Build Tools,
+then run this in the project's folder:
 
 ```
 cargo build --release -p huangnotes-native
 ```
 
-That makes a single file, `target/release/HuangNotes.exe`, which you can copy to other
-Windows PCs. The app hasn't been tried on macOS or Linux.
+That makes `target/release/HuangNotes.exe`.
 
 If the app ever closes by itself, `crashes.txt` next to `HuangNotes.exe` says what
 happened. Nobody gets it unless you send it. In a folder that only administrators can
